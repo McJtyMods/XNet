@@ -893,7 +893,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
             ControllerData data = getData(ControllerModule.CONTROLLER_DATA);
             ChannelInfo chan = new ChannelInfo(type);
             chan.setChannelName(root.get(JSON_NAME).getAsString());
-            chan.getChannelSettings().readFromJson(root.get(JSON_NAME).getAsJsonObject());
+            chan.getChannelSettings().readFromJson(root.get(TAG_CHANNEL).getAsJsonObject());
             chan.setEnabled(false);
             data = data.setChannel(channel, chan);
             setData(ControllerModule.CONTROLLER_DATA, data);
