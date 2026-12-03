@@ -910,8 +910,8 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 // Also get some useful settings from the connector data itself. Using these we can estimate a
                 // matching score to see how well the destination connector matches with this one
                 JsonObject connectorSettings = connector.get(JSON_CONNECTOR).getAsJsonObject();
-                Direction side = Direction.byName(connectorSettings.get(TAG_SIDE).getAsString());
-                Direction facingOverride = connectorSettings.has("facingoverride") ? Direction.byName(connectorSettings.get("facingoverride").getAsString()) : side;
+                Direction side = Direction.byName(connectorSettings.get(TAG_SIDE).getAsString().toLowerCase());
+                Direction facingOverride = connectorSettings.has("facingoverride") ? Direction.byName(connectorSettings.get("facingoverride").getAsString().toLowerCase()) : side;
 
                 // 'advancedNeeded' is true if the connector settings are such that they only work in an advanced connector. This
                 // is unrelated to the actual 'side' differing from the side that is set in the connector (only advanced connectors
@@ -977,7 +977,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 for (PossibleConnection connection : connections) {
                     List<Pair<ConnectedBlockInfo, Integer>> newMatches = new ArrayList<>();
                     for (Pair<ConnectedBlockInfo, Integer> match : connection.sortedMatches) {
-                        if (match.getLeft() != info) {
+                        if (!match.getLeft().equals(info)) {
                             newMatches.add(match);
                         }
                     }
