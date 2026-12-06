@@ -1,3 +1,8 @@
+26.3-10.0.4-fabric:
+- Fixed uneven Round Robin distribution when item or fluid destinations reject a transfer (#654)
+- Fixed item and fluid channels skipping or revisiting destinations after partial inserts (#655)
+- Fixed connectors missing machines with item, fluid, or energy access limited to specific sides (#646)
+
 26.3-10.0.3-fabric:
 - Clarified which cables and connectors to use with Routers and Wireless Routers in tooltips and the Patchouli manual
 - Fixed wireless routes failing to refresh after antenna, connector, routing network, or chunk changes
