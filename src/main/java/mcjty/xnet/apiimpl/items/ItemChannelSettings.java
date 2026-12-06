@@ -331,14 +331,16 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
 
     private int insertStack(IControllerContext context, ItemStack source, Level world, int extractorIdx,
                             @Nullable ResourceHandler<ItemResource> extracting) {
-        if (channelMode == ChannelMode.PRIORITY) {
-            roundRobinOffset = 0;       // Always start at 0
+        boolean roundRobin = channelMode == ChannelMode.ROUNDROBIN;
+        if (!roundRobin) {
+            roundRobinOffset = 0;
         }
+        int startOffset = roundRobinOffset;
         int total = source.getCount();
         int consumersSize = itemConsumers.size();
         int extractorsSize = itemExtractors.size();
         for (int j = 0; j < consumersSize; j++) {
-            int i = (j + roundRobinOffset) % consumersSize;
+            int i = (j + startOffset) % consumersSize;
             if (consumerFull[i]) {
                 continue;
             }
@@ -403,7 +405,9 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
                 source = remaining;
             }
             if (actuallyinserted > 0) {
-                roundRobinOffset = (roundRobinOffset + 1) % consumersSize;
+                if (roundRobin) {
+                    roundRobinOffset = (i + 1) % consumersSize;
+                }
                 total -= actuallyinserted;
                 if (total <= 0) {
                     return 0;

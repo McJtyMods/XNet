@@ -1,25 +1,32 @@
 package mcjty.xnet.port;
 
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import mcjty.rftoolsbase.api.xnet.channels.IControllerContext;
+import mcjty.rftoolsbase.api.xnet.channels.IConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.helper.AbstractConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.keys.ConsumerId;
 import mcjty.rftoolsbase.api.xnet.keys.SidedConsumer;
 import mcjty.rftoolsbase.modules.tablet.TabletModule;
 import mcjty.rftoolsbase.modules.tablet.items.TabletItem;
 import mcjty.rftoolsbase.modules.tablet.items.TabletItemHandler;
-import mcjty.xnet.apiimpl.ConnectedEntity;
+import mcjty.xnet.apiimpl.enums.ChannelMode;
 import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.apiimpl.fluids.FluidChannelSettings;
 import mcjty.xnet.apiimpl.fluids.FluidConnectorSettings;
 import mcjty.xnet.apiimpl.items.ItemChannelSettings;
 import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
+import mcjty.xnet.apiimpl.items.enums.StackMode;
+import mcjty.xnet.modules.cables.CableModule;
+import mcjty.xnet.modules.cables.blocks.ConnectorBlock;
+import mcjty.xnet.modules.cables.blocks.ConnectorTileEntity;
 import mcjty.xnet.modules.various.VariousModule;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -45,6 +52,14 @@ import net.neoforged.neoforge.transfer.item.ItemStacksResourceHandler;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 
+import static mcjty.xnet.apiimpl.Constants.TAG_COUNT;
+import static mcjty.xnet.apiimpl.Constants.TAG_EXTRACT_AMOUNT;
+import static mcjty.xnet.apiimpl.Constants.TAG_FLT;
+import static mcjty.xnet.apiimpl.Constants.TAG_MODE;
+import static mcjty.xnet.apiimpl.Constants.TAG_PRIORITY;
+import static mcjty.xnet.apiimpl.Constants.TAG_SPEED;
+import static mcjty.xnet.apiimpl.Constants.TAG_STACK;
+
 /** Exercise production channel code with real NeoForge handlers and loaded block capabilities. */
 public final class PortGameTests {
     static final Map<BlockEntity, ResourceHandler<FluidResource>> tanks = new IdentityHashMap<>();
@@ -57,8 +72,97 @@ public final class PortGameTests {
         itemTransfer(test, true);
     }
 
+    public static void roundRobinRejectedDestinations(GameTestHelper test) {
+        roundRobinItems(test, true, new int[]{0, 0, 96, 96});
+    }
+
+    public static void roundRobinPartialInsert(GameTestHelper test) {
+        roundRobinItems(test, false, new int[]{8, 8, 0, 0});
+    }
+
+    public static void sidedItemConnectorDiscovery(GameTestHelper test) {
+        var target = new BlockPos(2, 2, 2);
+        var connector = target.below();
+        var wrongSide = target.above();
+        test.setBlock(target, Blocks.ENCHANTING_TABLE);
+        test.setBlock(connector, CableModule.CONNECTOR.get());
+        test.setBlock(wrongSide, CableModule.CONNECTOR.get());
+
+        var level = test.getLevel();
+        var connectorPos = test.absolutePos(connector);
+        test.assertTrue(ConnectorBlock.isConnectable(level, connectorPos, Direction.UP),
+                "Connector did not discover an inventory exposed only on the adjacent face");
+        test.assertTrue(!ConnectorBlock.isConnectable(level, test.absolutePos(wrongSide), Direction.DOWN),
+                "Connector discovered the inventory from an unsupported face");
+
+        var connectorEntity = test.getBlockEntity(connector, ConnectorTileEntity.class);
+        connectorEntity.setEnabled(Direction.UP, false);
+        test.assertTrue(!ConnectorBlock.isConnectable(level, connectorPos, Direction.UP),
+                "Connector discovered the inventory through a disabled side");
+        connectorEntity.setEnabled(Direction.UP, true);
+        test.assertTrue(ConnectorBlock.isConnectable(level, connectorPos, Direction.UP),
+                "Re-enabling the connector side did not restore the connection");
+        test.succeed();
+    }
+
+    private static void roundRobinItems(GameTestHelper test, boolean useFilters, int[] expected) {
+        var connectors = new LinkedHashMap<SidedConsumer, IConnectorSettings>();
+        var positions = new HashMap<ConsumerId, BlockPos>();
+        var inventories = new BarrelBlockEntity[expected.length + 1];
+        for (int i = 0; i < inventories.length; i++) {
+            var pos = new BlockPos(i + 1, 2, 1);
+            inventories[i] = barrel(test, pos);
+            var id = new ConsumerId(i + 1);
+            positions.put(id, test.absolutePos(pos.below()));
+
+            var settings = new ItemConnectorSettings(AbstractConnectorSettings.DEFAULT_SETTINGS, Direction.UP);
+            var config = new HashMap<String, Object>();
+            config.put(TAG_MODE, (i == 0 ? InsExtMode.EXT : InsExtMode.INS).ordinal());
+            config.put(TAG_PRIORITY, -i);
+            config.put(TAG_SPEED, "5");
+            config.put(TAG_STACK, StackMode.COUNT.ordinal());
+            config.put(TAG_EXTRACT_AMOUNT, 16);
+            for (int slot = 0; slot < ItemConnectorSettings.FILTER_SIZE; slot++) {
+                config.put(TAG_FLT + slot, ItemStack.EMPTY);
+            }
+            if (i > 0) {
+                if (!useFilters) {
+                    config.put(TAG_COUNT, 8);
+                } else if (i <= 2) {
+                    config.put(TAG_FLT + "0", new ItemStack(Items.COBBLESTONE));
+                }
+            }
+            settings.update(config);
+            connectors.put(new SidedConsumer(id, Direction.UP), settings);
+        }
+
+        var source = inventories[0];
+        if (useFilters) {
+            for (int slot = 0; slot < 3; slot++) {
+                source.setItem(slot, new ItemStack(Items.GRANITE, 64));
+            }
+        } else {
+            source.setItem(0, new ItemStack(Items.GRANITE, 16));
+        }
+
+        var channel = new ItemChannelSettings(ChannelMode.ROUNDROBIN, Map.of());
+        var context = context(test, connectors, positions);
+        int ticks = useFilters ? 60 : 1;
+        for (int i = 0; i < ticks; i++) {
+            channel.tick(0, context);
+        }
+        int[] actual = new int[expected.length];
+        for (int i = 0; i < actual.length; i++) {
+            actual[i] = inventories[i + 1].countItem(Items.GRANITE);
+        }
+        test.assertTrue(source.countItem(Items.GRANITE) == 0, "Granite remained in the source barrel");
+        test.assertTrue(Arrays.equals(actual, expected),
+                "Expected " + Arrays.toString(expected) + ", got " + Arrays.toString(actual));
+        test.succeed();
+    }
+
     private static void itemTransfer(GameTestHelper test, boolean exactExtractionOnly) {
-        var destination = barrel(test);
+        var destination = barrel(test, new BlockPos(1, 2, 1));
         for (int i = 0; i < destination.getContainerSize(); i++) destination.setItem(i, new ItemStack(Items.IRON_INGOT, 64));
         destination.setItem(0, new ItemStack(Items.IRON_INGOT, 63));
         var iron = ItemResource.of(Items.IRON_INGOT);
@@ -70,12 +174,11 @@ public final class PortGameTests {
         source.set(0, iron, 64);
         var channel = new ItemChannelSettings();
         var settings = new ItemConnectorSettings(AbstractConnectorSettings.DEFAULT_SETTINGS, Direction.UP);
-        set(channel, "itemConsumers", List.of(consumer(destination, settings)));
-        set(channel, "itemExtractors", List.of());
+        var context = prepareConsumer(test, channel, destination, settings);
         set(channel, "consumerFull", new boolean[1]);
         int remaining = (int) invoke(channel, "insertStack",
                 new Class<?>[]{IControllerContext.class, ItemStack.class, Level.class, int.class, ResourceHandler.class},
-                context(test), iron.toStack(64), test.getLevel(), 0, source);
+                context, iron.toStack(64), test.getLevel(), 0, source);
         int moved = exactExtractionOnly ? 0 : 1;
         test.assertTrue(remaining == 64 - moved, "Channel reported the wrong remainder");
         test.assertTrue(source.getAmountAsLong(0) == 64 - moved, "Source extraction did not match insertion");
@@ -96,7 +199,7 @@ public final class PortGameTests {
     }
 
     private static void fluidTransfer(GameTestHelper test, int stored, Integer keep, Integer maximum, int moved) {
-        var destination = barrel(test);
+        var destination = barrel(test, new BlockPos(1, 2, 1));
         var water = FluidResource.of(Fluids.WATER);
         var source = tank(1000);
         source.set(0, water, 500);
@@ -105,10 +208,10 @@ public final class PortGameTests {
         tanks.put(destination, target);
         try {
             var channel = new FluidChannelSettings();
-            set(channel, "fluidConsumers", List.of(consumer(destination, fluidSettings(maximum))));
+            var context = prepareConsumer(test, channel, destination, fluidSettings(maximum));
             invoke(channel, "tickFluidHandler",
                     new Class<?>[]{IControllerContext.class, FluidConnectorSettings.class, ResourceHandler.class},
-                    context(test), fluidSettings(keep), source);
+                    context, fluidSettings(keep), source);
             test.assertTrue(source.getAmountAsLong(0) == 500 - moved, "Fluid source did not retain the unaccepted amount");
             test.assertTrue(target.getAmountAsLong(0) == stored + moved, "Fluid destination has the wrong amount");
         } finally {
@@ -198,8 +301,8 @@ public final class PortGameTests {
         test.succeed();
     }
 
-    private static BarrelBlockEntity barrel(GameTestHelper test) {
-        var pos = new BlockPos(1, 1, 1);
+    private static BarrelBlockEntity barrel(GameTestHelper test, BlockPos pos) {
+        test.setBlock(pos.below(), CableModule.CONNECTOR.get());
         test.setBlock(pos, Blocks.BARREL);
         return test.getBlockEntity(pos, BarrelBlockEntity.class);
     }
@@ -213,15 +316,23 @@ public final class PortGameTests {
                 Optional.empty(), Optional.of(100), Optional.ofNullable(minmax), 2, ItemStack.EMPTY);
     }
 
-    private static <T> ConnectedEntity<T> consumer(BlockEntity destination, T settings) {
-        return new ConnectedEntity<>(new SidedConsumer(new ConsumerId(1), Direction.UP), settings,
-                destination.getBlockPos(), destination.getBlockPos(), destination, null);
+    private static IControllerContext prepareConsumer(GameTestHelper test, Object channel, BlockEntity destination,
+            IConnectorSettings settings) {
+        var id = new ConsumerId(1);
+        var context = context(test, Map.of(new SidedConsumer(id, Direction.UP), settings),
+                Map.of(id, destination.getBlockPos().below()));
+        invoke(channel, "updateCache", new Class<?>[]{int.class, IControllerContext.class}, 0, context);
+        return context;
     }
 
-    private static IControllerContext context(GameTestHelper test) {
+    private static IControllerContext context(GameTestHelper test, Map<SidedConsumer, IConnectorSettings> connectors,
+            Map<ConsumerId, BlockPos> positions) {
         return (IControllerContext) Proxy.newProxyInstance(IControllerContext.class.getClassLoader(),
                 new Class<?>[]{IControllerContext.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "getControllerWorld" -> test.getLevel();
+                    case "getConnectors" -> connectors;
+                    case "getRoutedConnectors" -> Map.of();
+                    case "findConsumerPosition" -> positions.get(args[0]);
                     case "checkAndConsumeRF", "matchColor" -> true;
                     default -> throw new AssertionError("Unexpected context call: " + method.getName());
                 });

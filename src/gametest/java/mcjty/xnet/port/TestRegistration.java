@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import mcjty.rftoolsbase.api.various.ITabletSupport;
 import mcjty.rftoolsbase.modules.tablet.TabletModule;
 import mcjty.xnet.XNet;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.resources.Identifier;
@@ -18,6 +19,7 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
+import net.neoforged.neoforge.transfer.item.ItemStacksResourceHandler;
 import net.minecraft.world.level.block.Blocks;
 
 @EventBusSubscriber(modid = XNet.MODID)
@@ -26,6 +28,9 @@ public final class TestRegistration {
     private static final List<Test> TESTS = List.of(
             new Test("partial_item_transfer", PortGameTests::partialItemTransfer),
             new Test("refused_item_extraction", PortGameTests::refusedItemExtraction),
+            new Test("round_robin_rejected_destinations", PortGameTests::roundRobinRejectedDestinations),
+            new Test("round_robin_partial_insert", PortGameTests::roundRobinPartialInsert),
+            new Test("sided_item_connector_discovery", PortGameTests::sidedItemConnectorDiscovery),
             new Test("full_fluid_destination", PortGameTests::fullFluidDestination),
             new Test("partial_fluid_transfer", PortGameTests::partialFluidTransfer),
             new Test("fluid_limits", PortGameTests::fluidLimits),
@@ -49,6 +54,9 @@ public final class TestRegistration {
     public static void capabilities(RegisterCapabilitiesEvent event) {
         event.registerBlock(Capabilities.Fluid.BLOCK,
                 (level, pos, state, blockEntity, side) -> PortGameTests.tanks.get(blockEntity), Blocks.BARREL);
+        event.registerBlock(Capabilities.Item.BLOCK,
+                (level, pos, state, blockEntity, side) -> side == Direction.DOWN ? new ItemStacksResourceHandler(1) : null,
+                Blocks.ENCHANTING_TABLE);
     }
 
     @SubscribeEvent

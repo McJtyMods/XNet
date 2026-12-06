@@ -188,12 +188,15 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
     }
 
     private int insertFluid(@Nonnull IControllerContext context, ResourceHandler<FluidResource> source, @Nonnull FluidStack stack) {
-        if (channelMode == ChannelMode.PRIORITY) {
-            roundRobinOffset = 0;       // Always start at 0
+        boolean roundRobin = channelMode == ChannelMode.ROUNDROBIN;
+        if (!roundRobin) {
+            roundRobinOffset = 0;
         }
+        int startOffset = roundRobinOffset;
         int amount = stack.getAmount();
-        for (int j = 0 ; j < fluidConsumers.size() ; j++) {
-            int i = (j + roundRobinOffset)  % fluidConsumers.size();
+        int consumersSize = fluidConsumers.size();
+        for (int j = 0; j < consumersSize; j++) {
+            int i = (j + startOffset) % consumersSize;
             ConnectedEntity<FluidConnectorSettings> consumer = fluidConsumers.get(i);
             FluidConnectorSettings settings = consumer.settings();
             if (!consumer.isLoaded()) {
@@ -232,7 +235,9 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
             int filled = ResourceHandlerUtil.move(
                     source, destination, resource::equals, toinsert, null);
             if (filled > 0) {
-                roundRobinOffset = (roundRobinOffset + 1) % fluidConsumers.size();
+                if (roundRobin) {
+                    roundRobinOffset = (i + 1) % consumersSize;
+                }
                 amount -= filled;
                 if (amount <= 0) {
                     return 0;
