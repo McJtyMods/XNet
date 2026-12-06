@@ -190,12 +190,15 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
     }
 
     private int insertFluid(@Nonnull IControllerContext context, @Nonnull FluidStack stack, net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext transaction) {
-        if (channelMode == ChannelMode.PRIORITY) {
-            roundRobinOffset = 0;       // Always start at 0
+        boolean roundRobin = channelMode == ChannelMode.ROUNDROBIN;
+        if (!roundRobin) {
+            roundRobinOffset = 0;
         }
+        int startOffset = roundRobinOffset;
         int amount = stack.getAmount();
-        for (int j = 0 ; j < fluidConsumers.size() ; j++) {
-            int i = (j + roundRobinOffset)  % fluidConsumers.size();
+        int consumersSize = fluidConsumers.size();
+        for (int j = 0; j < consumersSize; j++) {
+            int i = (j + startOffset) % consumersSize;
             ConnectedEntity<FluidConnectorSettings> consumer = fluidConsumers.get(i);
             FluidConnectorSettings settings = consumer.settings();
             if (!consumer.isLoaded()) {
@@ -233,7 +236,9 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
                     consumer.getConnectedEntity().getLevel(), consumer.getConnectedEntity().getBlockPos(), settings.getFacing());
             int filled = target == null ? 0 : insertWholeMillibuckets(target, copy, transaction);
             if (filled > 0) {
-                roundRobinOffset = (roundRobinOffset + 1) % fluidConsumers.size();
+                if (roundRobin) {
+                    roundRobinOffset = (i + 1) % consumersSize;
+                }
                 amount -= filled;
                 if (amount <= 0) {
                     return 0;
