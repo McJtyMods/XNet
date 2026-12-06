@@ -27,6 +27,8 @@ import mcjty.xnet.multiblock.ColorId;
 import mcjty.xnet.multiblock.WorldBlob;
 import mcjty.xnet.multiblock.XNetBlobData;
 import mcjty.xnet.setup.Config;
+import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -253,14 +255,17 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
         if (te == null) {
             return false;
         }
-        if (EnergyTools.isEnergyTE(te, null)) {
+        Direction targetSide = facing.getOpposite();
+        if (EnergyTools.isEnergyTE(te, targetSide) || EnergyTools.isEnergyTE(te, null)) {
             return true;
         }
         Level level = te.getLevel();
-        if (mcjty.lib.varia.CapabilityTools.itemHandler(net.fabricmc.fabric.api.transfer.v1.item.ItemStorage.SIDED.find(level, te.getBlockPos(), null)) != null) {
+        if (ItemStorage.SIDED.find(level, pos, targetSide) != null
+                || ItemStorage.SIDED.find(level, pos, null) != null) {
             return true;
         }
-        if (mcjty.lib.varia.CapabilityTools.fluidHandler(net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage.SIDED.find(level, te.getBlockPos(), null)) != null) {
+        if (FluidStorage.SIDED.find(level, pos, targetSide) != null
+                || FluidStorage.SIDED.find(level, pos, null) != null) {
             return true;
         }
         if (te instanceof TileEntityController) {
