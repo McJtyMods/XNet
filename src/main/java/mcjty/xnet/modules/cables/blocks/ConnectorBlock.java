@@ -285,14 +285,17 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
         if (te == null) {
             return false;
         }
-        if (EnergyTools.isEnergyTE(te, null)) {
+        Direction targetSide = facing.getOpposite();
+        if (EnergyTools.isEnergyTE(te, targetSide) || EnergyTools.isEnergyTE(te, null)) {
             return true;
         }
         Level level = te.getLevel();
-        if (level.getCapability(Capabilities.ItemHandler.BLOCK, te.getBlockPos(), null) != null) {
+        if (level.getCapability(Capabilities.ItemHandler.BLOCK, pos, targetSide) != null
+                || level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null) != null) {
             return true;
         }
-        if (level.getCapability(Capabilities.FluidHandler.BLOCK, te.getBlockPos(), null) != null) {
+        if (level.getCapability(Capabilities.FluidHandler.BLOCK, pos, targetSide) != null
+                || level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null) != null) {
             return true;
         }
         if (te instanceof TileEntityController) {
