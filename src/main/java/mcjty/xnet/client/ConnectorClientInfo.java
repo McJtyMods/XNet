@@ -6,6 +6,7 @@ import mcjty.rftoolsbase.api.xnet.channels.IConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.keys.ConsumerId;
 import mcjty.rftoolsbase.api.xnet.keys.SidedPos;
 import mcjty.xnet.XNet;
+import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
@@ -46,7 +47,7 @@ public class ConnectorClientInfo {
         this.pos = pos;
         this.consumerId = consumerId;
         this.channelType = channelType;
-        this.connectorSettings = connectorSettings;
+        this.connectorSettings = restoreSide(connectorSettings, pos);
     }
 
     public ConnectorClientInfo(@Nonnull RegistryFriendlyByteBuf buf) {
@@ -58,7 +59,11 @@ public class ConnectorClientInfo {
         }
         channelType = t;
         StreamCodec<RegistryFriendlyByteBuf, IConnectorSettings> codec = (StreamCodec<RegistryFriendlyByteBuf, IConnectorSettings>) channelType.getConnectorStreamCodec();
-        connectorSettings = codec.decode(buf);
+        connectorSettings = restoreSide(codec.decode(buf), pos);
+    }
+
+    private static IConnectorSettings restoreSide(IConnectorSettings settings, SidedPos pos) {
+        return settings instanceof ItemConnectorSettings itemSettings ? itemSettings.withSide(pos.side()) : settings;
     }
 
     public void writeToBuf(@Nonnull RegistryFriendlyByteBuf buf) {

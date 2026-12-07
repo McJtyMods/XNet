@@ -1,5 +1,6 @@
 package mcjty.xnet.port;
 
+import io.netty.buffer.Unpooled;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -14,9 +15,11 @@ import mcjty.rftoolsbase.api.xnet.channels.IConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.helper.AbstractConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.keys.ConsumerId;
 import mcjty.rftoolsbase.api.xnet.keys.SidedConsumer;
+import mcjty.rftoolsbase.api.xnet.keys.SidedPos;
 import mcjty.rftoolsbase.modules.tablet.TabletModule;
 import mcjty.rftoolsbase.modules.tablet.items.TabletItem;
 import mcjty.rftoolsbase.modules.tablet.items.TabletItemHandler;
+import mcjty.xnet.XNet;
 import mcjty.xnet.apiimpl.enums.ChannelMode;
 import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.apiimpl.fluids.FluidChannelSettings;
@@ -24,6 +27,8 @@ import mcjty.xnet.apiimpl.fluids.FluidConnectorSettings;
 import mcjty.xnet.apiimpl.items.ItemChannelSettings;
 import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import mcjty.xnet.apiimpl.items.enums.StackMode;
+import mcjty.xnet.client.ConnectorClientInfo;
+import mcjty.xnet.client.ConnectorInfo;
 import mcjty.xnet.modules.cables.CableModule;
 import mcjty.xnet.modules.cables.blocks.ConnectorBlock;
 import mcjty.xnet.modules.cables.blocks.ConnectorTileEntity;
@@ -31,6 +36,9 @@ import mcjty.xnet.modules.various.VariousModule;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -39,11 +47,13 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent;
+import net.neoforged.neoforge.network.connection.ConnectionType;
 import net.neoforged.neoforge.transfer.ResourceHandler;
 import net.neoforged.neoforge.transfer.fluid.FluidResource;
 import net.neoforged.neoforge.transfer.fluid.FluidStacksResourceHandler;
@@ -54,6 +64,7 @@ import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 
 import static mcjty.xnet.apiimpl.Constants.TAG_COUNT;
 import static mcjty.xnet.apiimpl.Constants.TAG_EXTRACT_AMOUNT;
+import static mcjty.xnet.apiimpl.Constants.TAG_FACING;
 import static mcjty.xnet.apiimpl.Constants.TAG_FLT;
 import static mcjty.xnet.apiimpl.Constants.TAG_MODE;
 import static mcjty.xnet.apiimpl.Constants.TAG_PRIORITY;
@@ -103,6 +114,81 @@ public final class PortGameTests {
         test.assertTrue(ConnectorBlock.isConnectable(level, connectorPos, Direction.UP),
                 "Re-enabling the connector side did not restore the connection");
         test.succeed();
+    }
+
+    public static void basicItemConnectorFace(GameTestHelper test) {
+        sidedItemTransfer(test, false, "north", 1);
+    }
+
+    public static void advancedItemConnectorDefaultFace(GameTestHelper test) {
+        sidedItemTransfer(test, true, null, 1);
+    }
+
+    public static void advancedItemConnectorOverride(GameTestHelper test) {
+        sidedItemTransfer(test, true, "north", 0);
+    }
+
+    private static void sidedItemTransfer(GameTestHelper test, boolean advanced, String override, int expected) {
+        var sourcePos = new BlockPos(2, 2, 2);
+        var destinationPos = new BlockPos(4, 2, 2);
+        test.setBlock(sourcePos.below(), advanced ? CableModule.ADVANCED_CONNECTOR.get() : CableModule.CONNECTOR.get());
+        test.setBlock(destinationPos.above(), CableModule.CONNECTOR.get());
+        test.setBlock(sourcePos, Blocks.FURNACE);
+        test.setBlock(destinationPos, Blocks.FURNACE);
+        var source = test.getBlockEntity(sourcePos, FurnaceBlockEntity.class);
+        var destination = test.getBlockEntity(destinationPos, FurnaceBlockEntity.class);
+        source.setItem(2, new ItemStack(Items.IRON_INGOT));
+
+        var sourceId = new SidedConsumer(new ConsumerId(1), Direction.UP);
+        var destinationId = new SidedConsumer(new ConsumerId(2), Direction.DOWN);
+        var sourceSettings = reloadItemConnector(test, sourceId, source.getBlockPos(), InsExtMode.EXT, advanced, override);
+        var destinationSettings = reloadItemConnector(test, destinationId, destination.getBlockPos(), InsExtMode.INS, false, "north");
+        var context = context(test, Map.of(sourceId, sourceSettings, destinationId, destinationSettings),
+                Map.of(sourceId.consumerId(), source.getBlockPos().below(),
+                        destinationId.consumerId(), destination.getBlockPos().above()));
+
+        new ItemChannelSettings().tick(0, context);
+
+        test.assertTrue(source.getItem(2).getCount() == 1 - expected, "Furnace output was accessed from the wrong face");
+        test.assertTrue(destination.getItem(0).getCount() == expected, "Furnace input was accessed from the wrong face");
+        test.succeed();
+    }
+
+    private static ItemConnectorSettings reloadItemConnector(GameTestHelper test, SidedConsumer id, BlockPos pos,
+                                                              InsExtMode mode, boolean advanced, String override) {
+        var type = XNet.setup.itemChannelType;
+        var info = new ConnectorInfo(type, id, advanced);
+        var settings = (ItemConnectorSettings) info.getConnectorSettings();
+        var config = new HashMap<String, Object>();
+        config.put(TAG_MODE, mode.ordinal());
+        config.put(TAG_SPEED, "5");
+        if (override != null) {
+            config.put(TAG_FACING, override);
+        }
+        for (int slot = 0; slot < ItemConnectorSettings.FILTER_SIZE; slot++) {
+            config.put(TAG_FLT + slot, ItemStack.EMPTY);
+        }
+        settings.update(config);
+
+        var access = test.getLevel().registryAccess();
+        var ops = RegistryOps.create(NbtOps.INSTANCE, access);
+        var tag = ConnectorInfo.CODEC.encodeStart(ops, info).getOrThrow();
+        var reloaded = (ItemConnectorSettings) ConnectorInfo.CODEC.parse(ops, tag).getOrThrow().getConnectorSettings();
+        var side = id.side().getOpposite();
+        test.assertTrue(reloaded.getSide() == side, "The saved connector lost its physical face");
+        test.assertTrue(reloaded.getFacing() == settings.getFacing(), "The saved connector lost its configured face");
+
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access, ConnectionType.OTHER);
+        try {
+            var clientInfo = new ConnectorClientInfo(new SidedPos(pos, side), id.consumerId(), type, reloaded);
+            ConnectorClientInfo.STREAM_CODEC.encode(buf, clientInfo);
+            var clientSettings = (ItemConnectorSettings) ConnectorClientInfo.STREAM_CODEC.decode(buf).getConnectorSettings();
+            test.assertTrue(clientSettings.getSide() == side, "The synced connector lost its physical face");
+            test.assertTrue(clientSettings.getFacing() == reloaded.getFacing(), "The synced connector lost its configured face");
+        } finally {
+            buf.release();
+        }
+        return reloaded;
     }
 
     private static void roundRobinItems(GameTestHelper test, boolean useFilters, int[] expected) {
