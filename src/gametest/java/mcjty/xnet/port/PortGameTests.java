@@ -29,10 +29,15 @@ import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import mcjty.xnet.apiimpl.items.enums.StackMode;
 import mcjty.xnet.client.ConnectorClientInfo;
 import mcjty.xnet.client.ConnectorInfo;
+import mcjty.xnet.modules.cables.CableColor;
 import mcjty.xnet.modules.cables.CableModule;
 import mcjty.xnet.modules.cables.blocks.ConnectorBlock;
 import mcjty.xnet.modules.cables.blocks.ConnectorTileEntity;
+import mcjty.xnet.modules.cables.blocks.GenericCableBlock;
+import mcjty.xnet.modules.controller.ControllerModule;
+import mcjty.xnet.modules.controller.blocks.TileEntityController;
 import mcjty.xnet.modules.various.VariousModule;
+import mcjty.xnet.multiblock.XNetBlobData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -51,6 +56,7 @@ import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent.NeighborNotifyEvent;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -114,6 +120,115 @@ public final class PortGameTests {
         test.assertTrue(ConnectorBlock.isConnectable(level, connectorPos, Direction.UP),
                 "Re-enabling the connector side did not restore the connection");
         test.succeed();
+    }
+
+    public static void droppedConnectorKeepsItsOwnId(GameTestHelper test) {
+        var level = test.getLevel();
+        var pos = test.absolutePos(new BlockPos(2, 1, 2)).atY(-40);
+        var origin = Vec3.atCenterOf(pos);
+        var neighbor = new BlockPos((int) origin.x, (int) origin.y, (int) origin.z);
+        var duplicate = pos.south(2);
+        var connector = CableModule.CONNECTOR.get();
+        var state = connector.defaultBlockState();
+        var blob = XNetBlobData.get(level).getWorldBlob(level);
+
+        try {
+            level.setBlockAndUpdate(neighbor, state);
+            connector.createCableSegment(level, neighbor, ItemStack.EMPTY);
+            var neighborId = blob.getConsumerAt(neighbor);
+            level.setBlockAndUpdate(pos, state);
+            connector.createCableSegment(level, pos, ItemStack.EMPTY);
+            var originalId = blob.getConsumerAt(pos);
+
+            var drops = Block.getDrops(state, level, pos, level.getBlockEntity(pos));
+            test.assertTrue(drops.size() == 1, "The connector did not drop exactly one item");
+            var drop = drops.getFirst();
+            var data = drop.get(CableModule.ITEM_CABLE_ITEM_DATA);
+            test.assertTrue(data != null && originalId.equals(data.id()), "The drop took the neighbor's connector ID");
+
+            level.removeBlock(pos, false);
+            level.setBlockAndUpdate(pos, state);
+            connector.setPlacedBy(level, pos, state, null, drop);
+            test.assertTrue(pos.equals(blob.getConsumerPosition(originalId)), "The dropped connector lost its ID when placed again");
+            test.assertTrue(neighbor.equals(blob.getConsumerPosition(neighborId)), "The dropped connector interfered with the neighbor's ID");
+
+            level.setBlockAndUpdate(duplicate, state);
+            connector.createCableSegment(level, duplicate, drop.copy());
+            var duplicateId = blob.getConsumerAt(duplicate);
+            test.assertTrue(duplicateId != null && !originalId.equals(duplicateId), "Two placed connectors share the same ID");
+            test.assertTrue(pos.equals(blob.getConsumerPosition(originalId)), "The duplicate item took over the original connector's ID");
+            test.assertTrue(duplicate.equals(blob.getConsumerPosition(duplicateId)), "The second connector did not get its own position");
+            test.succeed();
+        } finally {
+            level.removeBlock(pos, false);
+            level.removeBlock(neighbor, false);
+            level.removeBlock(duplicate, false);
+        }
+    }
+
+    public static void cablesPlacedWithoutItemsJoinTheNetwork(GameTestHelper test) {
+        findChestsAcrossChunkBorder(test, false);
+    }
+
+    public static void chunkLoadRestoresMissingCableSegments(GameTestHelper test) {
+        findChestsAcrossChunkBorder(test, true);
+    }
+
+    private static void findChestsAcrossChunkBorder(GameTestHelper test, boolean recoverOnLoad) {
+        var level = test.getLevel();
+        var anchor = test.absolutePos(BlockPos.ZERO);
+        var controllerPos = new BlockPos((anchor.getX() & ~15) + 12, recoverOnLoad ? -35 : -37, anchor.getZ());
+        var near = controllerPos.east();
+        var far = controllerPos.east(8);
+        var nearChunk = level.getChunkAt(near);
+        var farChunk = level.getChunkAt(far);
+        var controllerBlock = ControllerModule.CONTROLLER.block().get();
+        var connector = CableModule.CONNECTOR.get().defaultBlockState().setValue(GenericCableBlock.COLOR, CableColor.RED);
+        var cable = CableModule.NETCABLE.get().defaultBlockState().setValue(GenericCableBlock.COLOR, CableColor.RED);
+        int flags = recoverOnLoad ? Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ON_PLACE : Block.UPDATE_ALL;
+
+        level.setBlockAndUpdate(controllerPos, controllerBlock.defaultBlockState());
+        level.setBlockAndUpdate(near.south(), Blocks.CHEST.defaultBlockState());
+        level.setBlockAndUpdate(far.south(), Blocks.CHEST.defaultBlockState());
+        for (int i = 1; i <= 8; i++) {
+            level.setBlock(controllerPos.east(i), i == 1 || i == 8 ? connector : cable, flags);
+        }
+
+        if (recoverOnLoad) {
+            var blob = XNetBlobData.get(level).getWorldBlob(level);
+            test.assertTrue(blob.getConsumerAt(far) == null, "The far connector should be missing before chunk recovery");
+            XNetBlobData.onChunkLoad(level, nearChunk);
+            XNetBlobData.onChunkLoad(level, farChunk);
+        }
+
+        test.runAfterDelay(3, () -> {
+            try {
+                var controller = (TileEntityController) level.getBlockEntity(controllerPos);
+                var connected = controller.getConnectedBlockPositions();
+                test.assertTrue(connected.contains(new SidedPos(near.south(), Direction.NORTH)), "The nearby chest is missing");
+                test.assertTrue(connected.contains(new SidedPos(far.south(), Direction.NORTH)), "The chest across the chunk border is missing");
+                var blob = XNetBlobData.get(level).getWorldBlob(level);
+                var network = controller.getNetworkId();
+                int version = blob.getNetworkVersion(network);
+                var nearId = blob.getConsumerAt(near);
+                var farId = blob.getConsumerAt(far);
+                XNetBlobData.onChunkLoad(level, nearChunk);
+                XNetBlobData.onChunkLoad(level, farChunk);
+                XNetBlobData.registerPendingCables(level);
+                test.assertTrue(network.equals(controller.getNetworkId()), "Chunk recovery replaced the Controller's network ID");
+                test.assertTrue(version == blob.getNetworkVersion(network), "Healthy chunks triggered a network rebuild");
+                test.assertTrue(nearId.equals(blob.getConsumerAt(near)) && farId.equals(blob.getConsumerAt(far)),
+                        "Chunk recovery replaced existing connector IDs");
+                test.succeed();
+            } finally {
+                level.removeBlock(controllerPos, false);
+                for (int i = 1; i <= 8; i++) {
+                    level.removeBlock(controllerPos.east(i), false);
+                }
+                level.removeBlock(near.south(), false);
+                level.removeBlock(far.south(), false);
+            }
+        });
     }
 
     public static void basicItemConnectorFace(GameTestHelper test) {
