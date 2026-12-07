@@ -23,6 +23,7 @@ import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.apiimpl.items.enums.StackMode;
 import mcjty.xnet.compat.RFToolsSupport;
 import mcjty.xnet.logic.LogicTools;
+import mcjty.xnet.modules.cables.blocks.ConnectorBlock;
 import mcjty.xnet.modules.cables.blocks.ConnectorTileEntity;
 import mcjty.xnet.modules.controller.blocks.TileEntityController;
 import mcjty.xnet.setup.Config;
@@ -221,7 +222,7 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
             if (isStorageScanner(extractor.getConnectedEntity())) {
                 RFToolsSupport.tickStorageScanner(context, settings, extractor.getConnectedEntity(), this, world);
             } else {
-                IItemHandler handler = getItemHandlerAt(extractor.getConnectedEntity(), extractor.settings().getFacing());
+                IItemHandler handler = getItemHandlerAt(extractor.getConnectedEntity(), getAccessSide(extractor));
                 if (handler == null) {
                     continue;
                 }
@@ -352,7 +353,7 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
                 continue;
             }
 
-            IItemHandler destination = getItemHandlerAt(consumer.getConnectedEntity(), consumer.settings().getFacing());
+            IItemHandler destination = getItemHandlerAt(consumer.getConnectedEntity(), getAccessSide(consumer));
             if (destination == null) {
                 continue;
             }
@@ -549,6 +550,14 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
     public void update(Map<String, Object> data) {
         channelMode = CastTools.safeChannelMode(data.get(TAG_MODE));
         roundRobinOffset = 0;
+    }
+
+    private static Direction getAccessSide(ConnectedEntity<ItemConnectorSettings> endpoint) {
+        if (endpoint.getConnectorEntity().getBlockState().getBlock() instanceof ConnectorBlock connector
+                && connector.isAdvancedConnector()) {
+            return endpoint.settings().getFacing();
+        }
+        return endpoint.sidedConsumer().side().getOpposite();
     }
 
     @Nullable
