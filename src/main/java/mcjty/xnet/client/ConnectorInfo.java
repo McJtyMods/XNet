@@ -6,6 +6,7 @@ import mcjty.rftoolsbase.api.xnet.channels.IChannelType;
 import mcjty.rftoolsbase.api.xnet.channels.IConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.keys.SidedConsumer;
 import mcjty.xnet.XNet;
+import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
@@ -45,7 +46,9 @@ public class ConnectorInfo {
     );
 
     public ConnectorInfo(IConnectorSettings connectorSettings, SidedConsumer id, boolean advanced) {
-        this.connectorSettings = connectorSettings;
+        this.connectorSettings = connectorSettings instanceof ItemConnectorSettings itemSettings
+                ? itemSettings.withSide(id.side().getOpposite())
+                : connectorSettings;
         this.id = id;
         this.advanced = advanced;
         type = connectorSettings.getType();
