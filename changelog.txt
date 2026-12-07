@@ -1,4 +1,6 @@
 26.1.2-8.0.4:
+- Fixed partial fluid transfers adding fluid without draining the source
+- Fixed whole-channel copy and paste (#625, thanks to tsunko and DoctorFTB)
 - Added /xnet testsetup for operators to create a powered wireless item and energy test network.
 - Fixed uneven Round Robin distribution when item or fluid destinations reject a transfer (#654)
 - Fixed item and fluid channels skipping or revisiting destinations after partial inserts (#655)
