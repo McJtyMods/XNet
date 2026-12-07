@@ -31,6 +31,7 @@ import mcjty.rftoolsbase.api.xnet.keys.SidedPos;
 import mcjty.rftoolsbase.modules.filter.items.FilterModuleItem;
 import mcjty.rftoolsbase.tools.ManualHelper;
 import mcjty.xnet.XNet;
+import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import mcjty.xnet.client.ChannelClientInfo;
 import mcjty.xnet.client.ConnectedBlockClientInfo;
 import mcjty.xnet.client.ConnectorClientInfo;
@@ -601,7 +602,12 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 for (Key<?> k : params.getKeys()) {
                     map.put(k.name(), params.get(k));
                 }
-                data.channels().get(channel).getConnectors().get(key).getConnectorSettings().update(map);
+                IConnectorSettings settings = entry.getValue().getConnectorSettings();
+                if (settings instanceof ItemConnectorSettings
+                        && !ConnectorBlock.isAdvancedConnector(level, pos.pos().relative(pos.side()))) {
+                    map.remove(TAG_FACING);
+                }
+                settings.update(map);
                 markAsDirty();
                 return;
             }

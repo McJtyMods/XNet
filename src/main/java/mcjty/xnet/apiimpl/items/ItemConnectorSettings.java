@@ -31,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -75,25 +76,7 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
             Codec.INT.optionalFieldOf("extractAmount").forGetter(settings -> Optional.ofNullable(settings.extractAmount)),
             Codec.INT.optionalFieldOf("count").forGetter(settings -> Optional.ofNullable(settings.count)),
             ItemStack.OPTIONAL_CODEC.listOf().fieldOf("filters").forGetter(settings -> settings.filters)
-    ).apply(instance, (base, itemMode, extractMode, stackMode, speed, filterIndex, tagsMode, metaMode, componentMode, blacklist, priority, extractAmount, count, filters) -> {
-        ItemConnectorSettings settings = new ItemConnectorSettings(base, Direction.NORTH);
-        settings.itemMode = itemMode;
-        settings.extractMode = extractMode;
-        settings.stackMode = stackMode;
-        settings.speed = speed;
-        settings.filterIndex = filterIndex;
-        settings.tagsMode = tagsMode;
-        settings.metaMode = metaMode;
-        settings.componentMode = componentMode;
-        settings.blacklist = blacklist;
-        settings.priority = priority.orElse(null);
-        settings.extractAmount = extractAmount.orElse(null);
-        settings.count = count.orElse(null);
-        for (int i = 0 ; i < FILTER_SIZE ; i++) {
-            settings.filters.set(i, filters.get(i));
-        }
-        return settings;
-    }));
+    ).apply(instance, ItemConnectorSettings::decode));
 
     public static StreamCodec<RegistryFriendlyByteBuf, ItemConnectorSettings> STREAM_CODEC = CompositeStreamCodec.composite(
             BaseSettings.STREAM_CODEC, s -> s.settings,
@@ -110,29 +93,52 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
             ByteBufCodecs.optional(ByteBufCodecs.INT), s -> Optional.ofNullable(s.extractAmount),
             ByteBufCodecs.optional(ByteBufCodecs.INT), s -> Optional.ofNullable(s.count),
             ItemStack.OPTIONAL_LIST_STREAM_CODEC, s -> s.filters,
-            (base, itemMode, extractMode, stackMode, speed, filterIndex, tagsMode, metaMode, componentMode, blacklist, priority, extractAmount, count, filters) -> {
-                ItemConnectorSettings settings = new ItemConnectorSettings(base, Direction.NORTH);
-                settings.itemMode = itemMode;
-                settings.extractMode = extractMode;
-                settings.stackMode = stackMode;
-                settings.speed = speed;
-                settings.filterIndex = filterIndex;
-                settings.tagsMode = tagsMode;
-                settings.metaMode = metaMode;
-                settings.componentMode = componentMode;
-                settings.blacklist = blacklist;
-                settings.priority = priority.orElse(null);
-                settings.extractAmount = extractAmount.orElse(null);
-                settings.count = count.orElse(null);
-                for (int i = 0 ; i < FILTER_SIZE ; i++) {
-                    settings.filters.set(i, filters.get(i));
-                }
-                return settings;
-            }
+            ItemConnectorSettings::decode
     );
 
     public ItemConnectorSettings(@Nonnull BaseSettings settings, @Nonnull Direction side) {
         super(settings, side);
+    }
+
+    private ItemConnectorSettings(BaseSettings base, Direction side, InsExtMode itemMode, ExtractMode extractMode,
+                                  StackMode stackMode, int speed, int filterIndex, boolean tagsMode, boolean metaMode,
+                                  boolean componentMode, boolean blacklist, Integer priority, Integer extractAmount,
+                                  Integer count, List<ItemStack> filters) {
+        this(base, side);
+        this.itemMode = itemMode;
+        this.extractMode = extractMode;
+        this.stackMode = stackMode;
+        this.speed = speed;
+        this.filterIndex = filterIndex;
+        this.tagsMode = tagsMode;
+        this.metaMode = metaMode;
+        this.componentMode = componentMode;
+        this.blacklist = blacklist;
+        this.priority = priority;
+        this.extractAmount = extractAmount;
+        this.count = count;
+        for (int i = 0; i < FILTER_SIZE; i++) {
+            this.filters.set(i, filters.get(i));
+        }
+    }
+
+    private static ItemConnectorSettings decode(BaseSettings base, InsExtMode itemMode, ExtractMode extractMode,
+                                                StackMode stackMode, int speed, int filterIndex, boolean tagsMode,
+                                                boolean metaMode, boolean componentMode, boolean blacklist,
+                                                Optional<Integer> priority, Optional<Integer> extractAmount,
+                                                Optional<Integer> count, List<ItemStack> filters) {
+        // The enclosing connector supplies the physical side after decoding.
+        return new ItemConnectorSettings(base, Direction.NORTH, itemMode, extractMode, stackMode, speed, filterIndex,
+                tagsMode, metaMode, componentMode, blacklist, priority.orElse(null), extractAmount.orElse(null),
+                count.orElse(null), filters);
+    }
+
+    public ItemConnectorSettings withSide(Direction side) {
+        if (getSide() == side) {
+            return this;
+        }
+        return new ItemConnectorSettings(settings, side, itemMode, extractMode, stackMode, speed, filterIndex, tagsMode,
+                metaMode, componentMode, blacklist, priority, extractAmount, count, filters);
     }
 
     // Cached matcher for items
