@@ -299,12 +299,15 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
     @Override
     public List<ItemStack> getDrops(@Nonnull BlockState state, @Nonnull LootParams.Builder builder) {
         List<ItemStack> drops = super.getDrops(state, builder);
+        Vec3 origin = builder.getOptionalParameter(LootContextParams.ORIGIN);
+        if (drops.isEmpty() || origin == null) {
+            return drops;
+        }
         ServerLevel world = builder.getLevel();
-        for (ItemStack drop : drops) {
-            WorldBlob worldBlob = XNetBlobData.get(world).getWorldBlob(world);
-            Vec3 pos = builder.getOptionalParameter(LootContextParams.ORIGIN);
-            ConsumerId consumer = worldBlob.getConsumerAt(new BlockPos((int) pos.x, (int) pos.y, (int) pos.z));
-            if (consumer != null) {
+        WorldBlob worldBlob = XNetBlobData.get(world).getWorldBlob(world);
+        ConsumerId consumer = worldBlob.getConsumerAt(BlockPos.containing(origin));
+        if (consumer != null) {
+            for (ItemStack drop : drops) {
                 drop.set(CableModule.ITEM_CABLE_ITEM_DATA.get(), new CableItemData(consumer));
             }
         }
@@ -317,18 +320,11 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
 
     @Override
     public void createCableSegment(Level world, BlockPos pos, ItemStack stack) {
-        ConsumerId consumer;
-        if (!stack.isEmpty() && stack.get(CableModule.ITEM_CABLE_ITEM_DATA.get()) != null) {
-            consumer = stack.get(CableModule.ITEM_CABLE_ITEM_DATA.get()).id();
-        } else {
-            XNetBlobData blobData = XNetBlobData.get(world);
-            WorldBlob worldBlob = blobData.getWorldBlob(world);
-            consumer = worldBlob.newConsumer();
-        }
-        createCableSegment(world, pos, consumer);
+        CableItemData data = stack.get(CableModule.ITEM_CABLE_ITEM_DATA.get());
+        createCableSegment(world, pos, data == null ? null : data.id());
     }
 
-    public void createCableSegment(Level world, BlockPos pos, ConsumerId consumer) {
+    public void createCableSegment(Level world, BlockPos pos, @Nullable ConsumerId consumer) {
         XNetBlobData blobData = XNetBlobData.get(world);
         WorldBlob worldBlob = blobData.getWorldBlob(world);
         CableColor color = world.getBlockState(pos).getValue(COLOR);
