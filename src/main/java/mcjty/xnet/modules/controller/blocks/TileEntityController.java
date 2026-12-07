@@ -104,6 +104,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
     public static final String JSON_CONNECTOR = "cn";
     public static final String JSON_NAME = "n";
     public static final String JSON_ADVANCED = "ad";
+    private static final String JSON_FACING_OVERRIDE = "facingoverride";
     public static final String JSON_BLOCK = "b";
     public static final String JSON_CONNECTORS = "cns";
 
@@ -769,7 +770,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
     }
 
     private int calculateMatchingScore(IChannelType type, ConnectedBlockInfo info, String name, Identifier block,
-                                       @Nonnull Direction side, @Nonnull Direction facingOverride, boolean advanced,
+                                       @Nonnull Direction side, @Nullable Direction facingOverride, boolean advanced,
                                        boolean advancedNeeded) {
         int score = 0;
 
@@ -780,20 +781,19 @@ public final class TileEntityController extends TickingTileEntity implements ICo
 
         BlockPos blockPos = info.getPos().pos();
         Direction facing = info.getPos().side();
-
-        // This block doesn't support this type. So bad score
-        if (!type.supportsBlock(level, blockPos, facing)) {
-            score -= 1000;
-        }
-
-        Identifier infoBlock = Tools.getId(info.getConnectedState());
-
-        // If the side doesn't match we give a bad penalty
-        if (!KnownUnsidedBlocks.isUnsided(infoBlock) && !facingOverride.equals(facing)) {
-            score -= 1000;
-        }
-
         boolean infoAdvanced = ConnectorBlock.isAdvancedConnector(level, blockPos.relative(facing));
+        Direction sourceSide = facingOverride == null ? side : facingOverride;
+        Direction targetSide = infoAdvanced && facingOverride != null ? facingOverride : facing;
+
+        if (!type.supportsBlock(level, blockPos, targetSide)) {
+            score -= 1000;
+        }
+
+        Identifier infoBlock = info.isAir() ? null : Tools.getId(info.getConnectedState());
+        if (!KnownUnsidedBlocks.isUnsided(infoBlock) && sourceSide != targetSide) {
+            score -= 1000;
+        }
+
         if (advanced) {
             if (infoAdvanced) {
                 score += 50;
@@ -826,6 +826,16 @@ public final class TileEntityController extends TickingTileEntity implements ICo
         return score;
     }
 
+    private static Direction readClipboardDirection(JsonObject settings, String key) {
+        JsonElement value = settings.get(key);
+        Direction direction = value != null && value.isJsonPrimitive()
+                ? Direction.byName(value.getAsString().toLowerCase(Locale.ROOT)) : null;
+        if (direction == null) {
+            throw new JsonSyntaxException("Invalid connector direction: " + key);
+        }
+        return direction;
+    }
+
     private void pasteConnector(Player player, int channel, SidedPos sidedPos, String json) {
         try {
             JsonParser parser = new JsonParser();
@@ -850,8 +860,9 @@ public final class TileEntityController extends TickingTileEntity implements ICo
             BlockPos blockPos = sidedPos.pos();
             Direction facing = sidedPos.side();
 
-            Direction side = Direction.byName(connectorObject.get(TAG_SIDE).getAsString());
-            Direction facingOverride = connectorObject.has("facingoverride") ? Direction.byName(connectorObject.get("facingoverride").getAsString().toLowerCase()) : side;
+            Direction side = readClipboardDirection(connectorObject, TAG_SIDE);
+            Direction facingOverride = connectorObject.has(JSON_FACING_OVERRIDE)
+                    ? readClipboardDirection(connectorObject, JSON_FACING_OVERRIDE) : side;
             boolean infoAdvanced = ConnectorBlock.isAdvancedConnector(level, blockPos.relative(facing));
             if (advanced) {
                 if (!infoAdvanced) {
@@ -865,7 +876,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
             }
             if (!infoAdvanced) {
                 // Remove the facingoverride
-                connectorObject.remove("facingoverride");
+                connectorObject.remove(JSON_FACING_OVERRIDE);
             }
 
             ConnectorInfo info = createConnector(channel, sidedPos);
@@ -884,7 +895,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
 
     private static class PossibleConnection {
         private final JsonObject connector;
-        private List<Pair<ConnectedBlockInfo, Integer>> sortedMatches;
+        private final List<Pair<ConnectedBlockInfo, Integer>> sortedMatches;
 
         public PossibleConnection(JsonObject connector, List<Pair<ConnectedBlockInfo, Integer>> sortedMatches) {
             this.connector = connector;
@@ -896,7 +907,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
         try {
             JsonParser parser = new JsonParser();
             JsonObject root = parser.parse(json).getAsJsonObject();
-            if (!root.has(TAG_CHANNEL) || !root.has(TAG_TYPE) || !root.has(JSON_NAME)) {
+            if (!root.has(TAG_CHANNEL) || !root.has(TAG_TYPE) || !root.has(JSON_NAME) || !root.has(JSON_CONNECTORS)) {
                 XNetMessages.sendToPlayer(PacketControllerError.create("Invalid channel json!"), player);
                 return;
             }
@@ -905,7 +916,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
             ControllerData data = getData(ControllerModule.CONTROLLER_DATA);
             ChannelInfo chan = new ChannelInfo(type);
             chan.setChannelName(root.get(JSON_NAME).getAsString());
-            chan.getChannelSettings().readFromJson(root.get(JSON_NAME).getAsJsonObject());
+            chan.getChannelSettings().readFromJson(root.get(TAG_CHANNEL).getAsJsonObject());
             chan.setEnabled(false);
             data = data.setChannel(channel, chan);
             setData(ControllerModule.CONTROLLER_DATA, data);
@@ -931,8 +942,9 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 // Also get some useful settings from the connector data itself. Using these we can estimate a
                 // matching score to see how well the destination connector matches with this one
                 JsonObject connectorSettings = connector.get(JSON_CONNECTOR).getAsJsonObject();
-                Direction side = Direction.byName(connectorSettings.get(TAG_SIDE).getAsString());
-                Direction facingOverride = connectorSettings.has("facingoverride") ? Direction.byName(connectorSettings.get("facingoverride").getAsString()) : side;
+                Direction side = readClipboardDirection(connectorSettings, TAG_SIDE);
+                Direction facingOverride = connectorSettings.has(JSON_FACING_OVERRIDE)
+                        ? readClipboardDirection(connectorSettings, JSON_FACING_OVERRIDE) : null;
 
                 // 'advancedNeeded' is true if the connector settings are such that they only work in an advanced connector. This
                 // is unrelated to the actual 'side' differing from the side that is set in the connector (only advanced connectors
@@ -949,10 +961,12 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 List<Pair<ConnectedBlockInfo, Integer>> sortedMatches = new ArrayList<>();
                 forEachConnectedBlock(info -> {
                     int score = calculateMatchingScore(type, info, name, block, side, facingOverride, advanced, advancedNeeded);
-                    sortedMatches.add(Pair.of(info, score));
+                    if (score > -50) {
+                        sortedMatches.add(Pair.of(info, score));
+                    }
                 });
                 sortedMatches.sort((p1, p2) -> Integer.compare(p2.getRight(), p1.getRight()));
-                if (!sortedMatches.isEmpty() && sortedMatches.get(0).getRight() > -50) {
+                if (!sortedMatches.isEmpty()) {
                     connections.add(new PossibleConnection(connector, sortedMatches));
                 } else {
                     notEnoughConnectors = true;
@@ -970,39 +984,27 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 // This is the best match we have at this moment
                 PossibleConnection pair = connections.remove(0);
                 JsonObject connector = pair.connector;
-                if (pair.sortedMatches.isEmpty()) {
-                    // This connector has no more valid candidates so that means all remaining connectors
-                    // are bad as well. We just stop here
-                    notEnoughConnectors = true;
-                    break;
-                }
-
                 // 'info' refers to the real block on this local network
                 ConnectedBlockInfo info = pair.sortedMatches.get(0).getKey();
-                boolean infoAdvanced = ConnectorBlock.isAdvancedConnector(level, info.getPos().pos());
+                SidedPos target = info.getPos();
+                boolean infoAdvanced = ConnectorBlock.isAdvancedConnector(level, target.pos().relative(target.side()));
 
                 JsonObject connectorSettings = connector.get(JSON_CONNECTOR).getAsJsonObject();
                 if (!infoAdvanced) {
                     // Remove the facingoverride because this is not an advanced connector so it doesn't
                     // support different facings
-                    connectorSettings.remove("facingoverride");
+                    connectorSettings.remove(JSON_FACING_OVERRIDE);
                 }
 
-                // Actually create the connector and paste the connector settings
-                Identifier block = connector.has(JSON_BLOCK) ? Identifier.parse(connector.get(JSON_BLOCK).getAsString()) : null;
-                System.out.println("Pasting " + info.getName() + " (" + block.toString() + " into " + Tools.getId(info.getConnectedState()) + ") with score = " + pair.sortedMatches.get(0).getRight());
-                ConnectorInfo connectorInfo = createConnector(channel, info.getPos());
+                ConnectorInfo connectorInfo = createConnector(channel, target);
                 connectorInfo.getConnectorSettings().readFromJson(connectorSettings);
 
                 // Remove the connected block info we just used from all remaining connection proposals
                 for (PossibleConnection connection : connections) {
-                    List<Pair<ConnectedBlockInfo, Integer>> newMatches = new ArrayList<>();
-                    for (Pair<ConnectedBlockInfo, Integer> match : connection.sortedMatches) {
-                        if (match.getLeft() != info) {
-                            newMatches.add(match);
-                        }
-                    }
-                    connection.sortedMatches = newMatches;
+                    connection.sortedMatches.removeIf(match -> match.getLeft().equals(info));
+                }
+                if (connections.removeIf(connection -> connection.sortedMatches.isEmpty())) {
+                    notEnoughConnectors = true;
                 }
             }
 
