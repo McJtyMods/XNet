@@ -33,6 +33,7 @@ import net.minecraftforge.fluids.capability.IFluidHandler;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -135,17 +136,37 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
             toextract = Math.min(toextract, canextract);
         }
 
-        while (true) {
-            FluidStack stack = fetchFluid(handler, true, extractMatcher, toextract);
+        FluidStack stack = simulateDrain(handler, extractMatcher, toextract);
+        if (stack.isEmpty()) {
+            return;
+        }
+
+        List<FluidTarget> targets = new ArrayList<>();
+        int accepted = findFluidTargets(context, stack, targets);
+        // A handler can round down to a supported amount, so check both sides again after a partial fill.
+        while (accepted > 0 && accepted < stack.getAmount()) {
+            stack = simulateDrain(handler, stack, accepted);
             if (stack.isEmpty()) {
                 return;
             }
-            toextract = stack.getAmount();
-            int remaining = insertFluid(context, stack);
-            toextract -= remaining;
-            if (remaining != toextract) {
-                fetchFluid(handler, false, extractMatcher, toextract);
-                return;
+            accepted = fillTargets(targets, stack, IFluidHandler.FluidAction.SIMULATE);
+        }
+        if (accepted <= 0) {
+            return;
+        }
+
+        FluidStack drained = handler.drain(stack, IFluidHandler.FluidAction.EXECUTE);
+        if (drained.isEmpty()) {
+            return;
+        }
+        int remaining = drained.getAmount() - fillTargets(targets, drained, IFluidHandler.FluidAction.EXECUTE);
+        if (remaining > 0) {
+            // Return fluid if the destination accepted less than its simulation reported.
+            FluidStack remainder = drained.copy();
+            remainder.setAmount(remaining);
+            int returned = handler.fill(remainder, IFluidHandler.FluidAction.EXECUTE);
+            if (returned < remaining) {
+                XNet.setup.getLogger().warn("XNet could not return {} mB of unaccepted fluid to its source", remaining - returned);
             }
         }
     }
@@ -158,18 +179,19 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
     }
 
     @Nonnull
-    private FluidStack fetchFluid(IFluidHandler handler, boolean simulate, @Nullable FluidStack matcher, int rate) {
-        IFluidHandler.FluidAction action = simulate ? IFluidHandler.FluidAction.SIMULATE : IFluidHandler.FluidAction.EXECUTE;
+    private FluidStack simulateDrain(IFluidHandler handler, @Nullable FluidStack matcher, int rate) {
         if (matcher == null || matcher.isEmpty()) {
-            return handler.drain(rate, action);
-        } else {
-            matcher = matcher.copy();
-            matcher.setAmount(rate);
-            return handler.drain(matcher, action);
+            return handler.drain(rate, IFluidHandler.FluidAction.SIMULATE);
         }
+        FluidStack request = matcher.copy();
+        request.setAmount(rate);
+        return handler.drain(request, IFluidHandler.FluidAction.SIMULATE);
     }
 
-    private int insertFluid(@Nonnull IControllerContext context, @Nonnull FluidStack stack) {
+    private record FluidTarget(IFluidHandler handler, FluidConnectorSettings settings, int index) {
+    }
+
+    private int findFluidTargets(IControllerContext context, FluidStack stack, List<FluidTarget> targets) {
         boolean roundRobin = channelMode == ChannelMode.ROUNDROBIN;
         if (!roundRobin) {
             roundRobinOffset = 0;
@@ -177,6 +199,7 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
         int startOffset = roundRobinOffset;
         int amount = stack.getAmount();
         int consumersSize = fluidConsumers.size();
+        Map<IFluidHandler, Integer> simulatedFills = new IdentityHashMap<>();
         for (int j = 0; j < consumersSize; j++) {
             int i = (j + startOffset) % consumersSize;
             ConnectedEntity<FluidConnectorSettings> consumer = fluidConsumers.get(i);
@@ -196,34 +219,58 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
                 continue;
             }
 
-            // @todo ugly code!
-            int toinsert = Math.min(settings.getRate(), amount);
-
-            Integer count = settings.getMinmax();
-            if (count != null) {
-                int a = countFluid(destination, settings.getMatcher());
-                int caninsert = count - a;
-                if (caninsert <= 0) {
-                    continue;
-                }
-                toinsert = Math.min(toinsert, caninsert);
-            }
-
-            FluidStack copy = stack.copy();
-            copy.setAmount(toinsert);
-
-            int filled = destination.fill(copy, IFluidHandler.FluidAction.EXECUTE);
+            FluidTarget target = new FluidTarget(destination, settings, i);
+            int filled = fillTarget(target, stack, amount, IFluidHandler.FluidAction.SIMULATE, simulatedFills);
             if (filled > 0) {
-                if (roundRobin) {
-                    roundRobinOffset = (i + 1) % consumersSize;
-                }
+                targets.add(target);
                 amount -= filled;
                 if (amount <= 0) {
-                    return 0;
+                    break;
                 }
             }
         }
-        return amount;
+        return stack.getAmount() - amount;
+    }
+
+    private int fillTargets(List<FluidTarget> targets, FluidStack stack, IFluidHandler.FluidAction action) {
+        int amount = stack.getAmount();
+        Map<IFluidHandler, Integer> simulatedFills = action == IFluidHandler.FluidAction.SIMULATE
+                ? new IdentityHashMap<>() : null;
+        for (FluidTarget target : targets) {
+            int filled = fillTarget(target, stack, amount, action, simulatedFills);
+            if (filled > 0 && action == IFluidHandler.FluidAction.EXECUTE && channelMode == ChannelMode.ROUNDROBIN) {
+                roundRobinOffset = (target.index() + 1) % fluidConsumers.size();
+            }
+            amount -= filled;
+            if (amount <= 0) {
+                break;
+            }
+        }
+        return stack.getAmount() - amount;
+    }
+
+    private int fillTarget(FluidTarget target, FluidStack stack, int amount, IFluidHandler.FluidAction action,
+                           @Nullable Map<IFluidHandler, Integer> simulatedFills) {
+        FluidConnectorSettings settings = target.settings();
+        IFluidHandler handler = target.handler();
+        // Multiple connector sides can expose the same tank. Count earlier simulated fills against its capacity.
+        int alreadyFilled = simulatedFills == null ? 0 : simulatedFills.getOrDefault(handler, 0);
+        int toInsert = Math.min(settings.getRate(), amount);
+        Integer count = settings.getMinmax();
+        if (count != null) {
+            toInsert = Math.min(toInsert, count - countFluid(handler, settings.getMatcher()) - alreadyFilled);
+        }
+        if (toInsert <= 0) {
+            return 0;
+        }
+
+        FluidStack offered = stack.copy();
+        offered.setAmount(alreadyFilled + toInsert);
+        int filled = Math.max(0, handler.fill(offered, action) - alreadyFilled);
+        if (simulatedFills != null && filled > 0) {
+            simulatedFills.put(handler, alreadyFilled + filled);
+        }
+        return filled;
     }
 
     private int countFluid(IFluidHandler handler, @Nullable FluidStack matcher) {
