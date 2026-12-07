@@ -19,7 +19,7 @@ public class ServerEvents {
     public void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> TestSetupCommand.register(dispatcher));
         ServerTickEvents.START_LEVEL_TICK.register(this::onWorldTick);
-        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> onChunkAvailabilityChanged(level, chunk));
+        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> XNetBlobData.onChunkLoad(level, chunk));
         ServerChunkEvents.CHUNK_UNLOAD.register(this::onChunkAvailabilityChanged);
     }
 
@@ -28,6 +28,7 @@ public class ServerEvents {
     }
 
     public void onWorldTick(ServerLevel level) {
+        XNetBlobData.registerPendingCables(level);
         if (!level.isClientSide() && level.dimension().equals(Level.OVERWORLD)) {
             cnt--;
             if (cnt > 0) {
