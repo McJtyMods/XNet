@@ -12,6 +12,7 @@ import mcjty.xnet.multiblock.WorldBlob;
 import mcjty.xnet.multiblock.XNetBlobData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -221,10 +222,19 @@ public abstract class GenericCableBlock extends Block implements TOPInfoProvider
     }
 
     @Override
+    public void onPlace(BlockState state, Level world, BlockPos pos, BlockState previous, boolean isMoving) {
+        super.onPlace(state, world, pos, previous, isMoving);
+        if (!previous.is(this) && world instanceof ServerLevel serverLevel) {
+            XNetBlobData.deferCableRegistration(serverLevel, pos);
+        }
+    }
+
+    @Override
     public void setPlacedBy(@Nonnull Level world, @Nonnull BlockPos pos, @Nonnull BlockState state, @Nullable LivingEntity placer, @Nonnull ItemStack stack) {
         originalOnBlockPlacedBy(world, pos, state, placer, stack);
-        if (!world.isClientSide()) {
+        if (world instanceof ServerLevel serverLevel) {
             createCableSegment(world, pos, stack);
+            XNetBlobData.finishCableRegistration(serverLevel, pos);
         }
         BlockState blockState = calculateState(world, pos, state);
         if (state != blockState) {
@@ -245,7 +255,7 @@ public abstract class GenericCableBlock extends Block implements TOPInfoProvider
     }
 
     @Override
-    public void affectNeighborsAfterRemoval(BlockState state, net.minecraft.server.level.ServerLevel world, BlockPos pos, boolean isMoving) {
+    public void affectNeighborsAfterRemoval(BlockState state, ServerLevel world, BlockPos pos, boolean isMoving) {
         BlockState newState = world.getBlockState(pos);
         if (newState.getBlock() != state.getBlock() && !(newState.getBlock() instanceof GenericCableBlock)) {
             unlinkBlock(world, pos);
