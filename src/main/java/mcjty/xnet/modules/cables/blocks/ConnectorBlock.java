@@ -330,12 +330,15 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
     @Override
     public List<ItemStack> getDrops(@Nonnull BlockState state, @Nonnull LootParams.Builder builder) {
         List<ItemStack> drops = super.getDrops(state, builder);
+        Vec3 origin = builder.getOptionalParameter(LootContextParams.ORIGIN);
+        if (drops.isEmpty() || origin == null) {
+            return drops;
+        }
         ServerLevel world = builder.getLevel();
-        for (ItemStack drop : drops) {
-            WorldBlob worldBlob = XNetBlobData.get(world).getWorldBlob(world);
-            Vec3 pos = builder.getOptionalParameter(LootContextParams.ORIGIN);
-            ConsumerId consumer = worldBlob.getConsumerAt(new BlockPos((int) pos.x, (int) pos.y, (int) pos.z));
-            if (consumer != null) {
+        WorldBlob worldBlob = XNetBlobData.get(world).getWorldBlob(world);
+        ConsumerId consumer = worldBlob.getConsumerAt(BlockPos.containing(origin));
+        if (consumer != null) {
+            for (ItemStack drop : drops) {
                 drop.getOrCreateTag().putInt(TAG_CONSUMER_ID, consumer.id());
             }
         }
@@ -350,18 +353,14 @@ public class ConnectorBlock extends GenericCableBlock implements ITooltipSetting
 
     @Override
     public void createCableSegment(Level world, BlockPos pos, ItemStack stack) {
-        ConsumerId consumer;
+        ConsumerId consumer = null;
         if (!stack.isEmpty() && stack.hasTag() && stack.getTag().contains(TAG_CONSUMER_ID)) {
             consumer = new ConsumerId(stack.getTag().getInt(TAG_CONSUMER_ID));
-        } else {
-            XNetBlobData blobData = XNetBlobData.get(world);
-            WorldBlob worldBlob = blobData.getWorldBlob(world);
-            consumer = worldBlob.newConsumer();
         }
         createCableSegment(world, pos, consumer);
     }
 
-    public void createCableSegment(Level world, BlockPos pos, ConsumerId consumer) {
+    public void createCableSegment(Level world, BlockPos pos, @Nullable ConsumerId consumer) {
         XNetBlobData blobData = XNetBlobData.get(world);
         WorldBlob worldBlob = blobData.getWorldBlob(world);
         CableColor color = world.getBlockState(pos).getValue(COLOR);

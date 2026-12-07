@@ -228,10 +228,17 @@ public class ChunkBlob {
     }
 
     public void createNetworkConsumer(BlockPos pos, ColorId color, ConsumerId consumer) {
-        IntPos posId = new IntPos(pos);
-        networkConsumers.put(posId, consumer);
-        consumerPositions.put(consumer, posId);
+        setConsumerId(new IntPos(pos), consumer);
         createCableSegment(pos, color);
+    }
+
+    void setConsumerId(IntPos pos, ConsumerId consumer) {
+        ConsumerId previous = networkConsumers.put(pos, consumer);
+        if (previous != null) {
+            consumerPositions.remove(previous, pos);
+        }
+        consumerPositions.put(consumer, pos);
+        cachedConsumers = null;
     }
 
     // Create a cable segment. Network ids are merged if needed.
