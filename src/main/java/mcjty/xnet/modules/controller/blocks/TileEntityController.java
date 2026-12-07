@@ -41,6 +41,7 @@ import mcjty.rftoolsbase.api.xnet.keys.SidedPos;
 import mcjty.rftoolsbase.modules.filter.items.FilterModuleItem;
 import mcjty.rftoolsbase.tools.ManualHelper;
 import mcjty.xnet.XNet;
+import mcjty.xnet.apiimpl.items.ItemConnectorSettings;
 import mcjty.xnet.client.ChannelClientInfo;
 import mcjty.xnet.client.ConnectedBlockClientInfo;
 import mcjty.xnet.client.ConnectorClientInfo;
@@ -100,6 +101,7 @@ import static mcjty.xnet.apiimpl.Constants.TAG_ADVANCED_NEEDED;
 import static mcjty.xnet.apiimpl.Constants.TAG_CHANNEL;
 import static mcjty.xnet.apiimpl.Constants.TAG_COLORS;
 import static mcjty.xnet.apiimpl.Constants.TAG_ENABLED;
+import static mcjty.xnet.apiimpl.Constants.TAG_FACING;
 import static mcjty.xnet.apiimpl.Constants.TAG_INDEX;
 import static mcjty.xnet.apiimpl.Constants.TAG_INFO;
 import static mcjty.xnet.apiimpl.Constants.TAG_NAME;
@@ -604,7 +606,12 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 for (Key<?> k : params.getKeys()) {
                     data.put(k.name(), params.get(k));
                 }
-                channels[channel].getConnectors().get(key).getConnectorSettings().update(data);
+                IConnectorSettings settings = entry.getValue().getConnectorSettings();
+                if (settings instanceof ItemConnectorSettings
+                        && !ConnectorBlock.isAdvancedConnector(level, pos.pos().relative(pos.side()))) {
+                    data.remove(TAG_FACING);
+                }
+                settings.update(data);
                 markAsDirty();
                 return;
             }
