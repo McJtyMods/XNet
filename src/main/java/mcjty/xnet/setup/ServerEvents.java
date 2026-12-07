@@ -1,7 +1,9 @@
 package mcjty.xnet.setup;
 
+import mcjty.xnet.commands.TestSetupCommand;
 import mcjty.xnet.multiblock.XNetBlobData;
 import mcjty.xnet.multiblock.XNetWirelessChannels;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.server.level.ServerLevel;
@@ -15,6 +17,7 @@ public class ServerEvents {
     private int cnt = AMOUNT;
 
     public void register() {
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> TestSetupCommand.register(dispatcher));
         ServerTickEvents.START_LEVEL_TICK.register(this::onWorldTick);
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> onChunkAvailabilityChanged(level, chunk));
         ServerChunkEvents.CHUNK_UNLOAD.register(this::onChunkAvailabilityChanged);
