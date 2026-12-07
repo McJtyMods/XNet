@@ -13,3 +13,19 @@ Standalone builds resolve the published McJtyLib Maven artifact `com.github.mcjt
 For integrated development, use `:workspace:runClient` or `:workspace:runServer` from `Multi_neo`. Generate resources with `:ModXNet:runClientData`.
 
 Validation completed with the published McJtyLib artifact: all three workspace builds, seven JUnit regression tests, each mod's data generation, integrated GameTest server startup/ticking/shutdown, and client startup with model/texture loading. RFToolsBase also passed a standalone build using the remote shared script. XNet and RFToolsPower subsequently passed standalone builds using the published RFToolsBase artifact, and the integrated server check passed with both foundation mods loaded from Maven. Full interactive gameplay remains to be tested.
+
+## In-game test setup
+
+Run `/xnet testsetup` in-game as an operator with command permission level 2 or higher.
+The setup uses the block at your feet as its origin.
+Use `/xnet testsetup <x> <y> <z>` to choose another origin or run from the server console.
+The command requires RFTools Power and RFTools Utility.
+Use a loaded, clear area. The command checks a 22 × 4 × 5 volume from
+`(x - 1, y, z)` through `(x + 20, y + 3, z + 4)`.
+
+- The blue network sorts iron and copper ores and raw metals into two furnaces and feeds coal or charcoal through the sides.
+- The two routers publish matching item and energy channels over a pair of powered wireless routers. Each setup uses its own channel names.
+- The green network sends oak logs to a powered Tier 1 Crafter and collects the planks, furnace products and other goods in the output chest. Its input power cell displays energy received through XNet.
+
+The command reports the input chest, output chest and receiving cell coordinates.
+With the area ticking and default settings, the output chest should contain four iron ingots, four copper ingots, sixteen oak planks and three diamonds after about 45 seconds. Refill the input chest to repeat the test.
