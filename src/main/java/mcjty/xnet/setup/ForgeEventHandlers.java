@@ -24,7 +24,7 @@ public class ForgeEventHandlers {
     @SubscribeEvent
     public void onChunkLoad(ChunkEvent.Load event) {
         if (event.getLevel() instanceof ServerLevel level) {
-            XNetBlobData.onChunkAvailabilityChanged(level, event.getChunk().getPos());
+            XNetBlobData.onChunkLoad(level, event.getChunk());
         }
     }
 
@@ -37,6 +37,9 @@ public class ForgeEventHandlers {
 
     @SubscribeEvent
     public void onWorldTick(LevelTickEvent.Pre event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            XNetBlobData.registerPendingCables(level);
+        }
         if (!event.getLevel().isClientSide && event.getLevel().dimension().equals(Level.OVERWORLD)) {
             cnt--;
             if (cnt > 0) {

@@ -4,14 +4,19 @@ import mcjty.lib.varia.OrientationTools;
 import mcjty.rftoolsbase.api.xnet.keys.ConsumerId;
 import mcjty.rftoolsbase.api.xnet.keys.NetworkId;
 import mcjty.rftoolsbase.api.xnet.net.IWorldBlob;
+import mcjty.xnet.modules.cables.blocks.ConnectorBlock;
+import mcjty.xnet.modules.cables.blocks.GenericCableBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -20,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static mcjty.xnet.apiimpl.Constants.TAG_CHUNKS;
 import static mcjty.xnet.apiimpl.Constants.TAG_CHUNK_X;
@@ -43,7 +49,7 @@ public class WorldBlob implements IWorldBlob {
     // and do the needed updates
     private final Map<NetworkId, VersionNumber> networkVersions = new HashMap<>();
 
-    // Transient map containing all consumers and their position
+    // Index of active consumer IDs and their positions
     private final Map<ConsumerId, BlockPos> consumerPositions = new HashMap<>();
 
     // Transient map containing all providers and their position
@@ -202,17 +208,6 @@ public class WorldBlob implements IWorldBlob {
     @Override
     @Nullable
     public BlockPos getConsumerPosition(@Nonnull ConsumerId consumer) {
-        if (!consumerPositions.containsKey(consumer)) {
-            // @todo avoid scanning all blobs?
-            consumerPositions.put(consumer, null);
-            for (ChunkBlob blob : chunkBlobMap.values()) {
-                IntPos intPos = blob.getConsumerPosition(consumer);
-                if (intPos != null) {
-                    consumerPositions.put(consumer, blob.getPosition(intPos));
-                    break;
-                }
-            }
-        }
         return consumerPositions.get(consumer);
     }
 
@@ -229,11 +224,24 @@ public class WorldBlob implements IWorldBlob {
     /**
      * Create a cable segment that is also a network consumer at this section
      */
-    public void createNetworkConsumer(BlockPos pos, ColorId color, ConsumerId consumer) {
+    public void createNetworkConsumer(BlockPos pos, ColorId color, @Nullable ConsumerId requested) {
+        if (getConsumerAt(pos) != null) {
+            return;
+        }
         ChunkBlob blob = getOrCreateBlob(pos);
-        blob.createNetworkConsumer(pos, color, consumer);
+        addNetworkConsumer(blob, pos, color, requested);
         recalculateNetwork(blob);
-        consumerPositions.remove(consumer);
+    }
+
+    private void addNetworkConsumer(ChunkBlob blob, BlockPos pos, ColorId color, @Nullable ConsumerId requested) {
+        ConsumerId consumer = requested;
+        if (requested == null || requested.id() <= 0 || consumerPositions.containsKey(requested)) {
+            consumer = newConsumer();
+        } else {
+            lastConsumerId = Math.max(lastConsumerId, requested.id());
+        }
+        blob.createNetworkConsumer(pos, color, consumer);
+        consumerPositions.put(consumer, pos.immutable());
     }
 
     /**
@@ -243,6 +251,55 @@ public class WorldBlob implements IWorldBlob {
         ChunkBlob blob = getOrCreateBlob(pos);
         blob.createCableSegment(pos, color);
         recalculateNetwork(blob);
+    }
+
+    void findMissingCables(ChunkAccess chunk, Consumer<BlockPos> missing) {
+        ChunkBlob recorded = chunkBlobMap.get(ChunkPos.asLong(chunk.getPos().x, chunk.getPos().z));
+        chunk.findBlocks(state -> state.getBlock() instanceof GenericCableBlock, (pos, state) -> {
+            if (isCableMissing(recorded, pos, state)) {
+                missing.accept(pos);
+            }
+        });
+    }
+
+    boolean restoreMissingCables(ServerLevel level, Set<BlockPos> positions, Set<BlockPos> restoredConnectors) {
+        Set<ChunkBlob> changed = new HashSet<>();
+        for (BlockPos pos : positions) {
+            if (!level.hasChunkAt(pos)) {
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (!(state.getBlock() instanceof GenericCableBlock) || !isCableMissing(getBlob(pos), pos, state)) {
+                continue;
+            }
+            ChunkBlob blob = getOrCreateBlob(pos);
+            ColorId color = new ColorId(state.getValue(GenericCableBlock.COLOR).ordinal() + 1);
+            if (state.getBlock() instanceof ConnectorBlock) {
+                if (blob.getNetworkConsumers().containsKey(new IntPos(pos))) {
+                    blob.createCableSegment(pos, color);
+                } else {
+                    addNetworkConsumer(blob, pos, color, null);
+                }
+                restoredConnectors.add(pos);
+            } else {
+                blob.createCableSegment(pos, color);
+            }
+            changed.add(blob);
+        }
+        if (changed.isEmpty()) {
+            return false;
+        }
+        recalculateChangedChunks(changed);
+        return true;
+    }
+
+    private static boolean isCableMissing(@Nullable ChunkBlob blob, BlockPos pos, BlockState state) {
+        if (blob == null) {
+            return true;
+        }
+        IntPos local = new IntPos(pos);
+        return blob.getBlobIdForPosition(local) == null
+                || (state.getBlock() instanceof ConnectorBlock && !blob.getNetworkConsumers().containsKey(local));
     }
 
     @Nonnull
@@ -280,15 +337,18 @@ public class WorldBlob implements IWorldBlob {
      * Recalculate the network starting from the given block
      */
     public void recalculateNetwork(ChunkBlob blob) {
-        removeCachedNetworksForBlob(blob);
-        blob.fixNetworkAllocations();
-        removeCachedNetworksForBlob(blob);
-
         Set<ChunkBlob> todo = new HashSet<>();
-        Set<ChunkBlob> recalculated = new HashSet<>();  // Keep track of which chunks we already recalculated
-        recalculated.add(blob);
         todo.add(blob);
-        recalculateNetwork(todo, recalculated);
+        recalculateChangedChunks(todo);
+    }
+
+    private void recalculateChangedChunks(Set<ChunkBlob> todo) {
+        for (ChunkBlob blob : todo) {
+            removeCachedNetworksForBlob(blob);
+            blob.fixNetworkAllocations();
+            removeCachedNetworksForBlob(blob);
+        }
+        recalculateNetwork(todo, new HashSet<>(todo));
     }
 
     /**
@@ -376,8 +436,11 @@ public class WorldBlob implements IWorldBlob {
     }
 
 
-    public void readFromNBT(CompoundTag compound) {
+    public boolean readFromNBT(CompoundTag compound) {
         chunkBlobMap.clear();
+        consumersOnNetwork.clear();
+        consumerPositions.clear();
+        providerPositions.clear();
         lastNetworkId = compound.getInt(TAG_LAST_NETWORK);
         lastConsumerId = compound.getInt(TAG_LAST_CONSUMER);
         if (compound.contains(TAG_CHUNKS)) {
@@ -391,6 +454,34 @@ public class WorldBlob implements IWorldBlob {
                 chunkBlobMap.put(blob.getChunkNum(), blob);
             }
         }
+        return indexSavedConsumers();
+    }
+
+    private boolean indexSavedConsumers() {
+        int savedLastConsumerId = lastConsumerId;
+        boolean duplicates = false;
+        // Keep the position the old lookups returned for each ID, including across chunks.
+        for (ChunkBlob blob : chunkBlobMap.values()) {
+            for (ConsumerId id : blob.getNetworkConsumers().values()) {
+                lastConsumerId = Math.max(lastConsumerId, id.id());
+                BlockPos pos = blob.getPosition(blob.getConsumerPosition(id));
+                duplicates |= consumerPositions.putIfAbsent(id, pos) != null;
+            }
+        }
+        if (duplicates) {
+            for (ChunkBlob blob : chunkBlobMap.values()) {
+                for (Map.Entry<IntPos, ConsumerId> entry : blob.getNetworkConsumers().entrySet()) {
+                    IntPos localPos = entry.getKey();
+                    BlockPos pos = blob.getPosition(localPos);
+                    if (!pos.equals(consumerPositions.get(entry.getValue()))) {
+                        ConsumerId replacement = newConsumer();
+                        blob.setConsumerId(localPos, replacement);
+                        consumerPositions.put(replacement, pos);
+                    }
+                }
+            }
+        }
+        return duplicates || lastConsumerId != savedLastConsumerId;
     }
 
     public CompoundTag writeToNBT(CompoundTag compound) {

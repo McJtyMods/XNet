@@ -1086,10 +1086,11 @@ public final class TileEntityController extends TickingTileEntity implements ICo
         ColorId oldColor = worldBlob.getColorAt(pos);
         ColorId newColor = null;
         for (Direction facing : OrientationTools.DIRECTION_VALUES) {
-            if (world.getBlockState(pos.relative(facing)).getBlock() instanceof ConnectorBlock) {
-                ColorId color = worldBlob.getColorAt(pos.relative(facing));
+            BlockPos neighbor = pos.relative(facing);
+            if (world.hasChunkAt(neighbor) && world.getBlockState(neighbor).getBlock() instanceof ConnectorBlock) {
+                ColorId color = worldBlob.getColorAt(neighbor);
                 if (color != null) {
-                    if (color == oldColor) {
+                    if (color.equals(oldColor)) {
                         return; // Nothing to do
                     }
                     newColor = color;
