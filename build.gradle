@@ -49,6 +49,7 @@ dependencies {
     jei()
     top()
     mcjtylib()
+    patchouliRuntime()
     rftoolsbase()
 }
 
