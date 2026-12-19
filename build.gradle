@@ -22,6 +22,8 @@ apply plugin: 'com.hypherionmc.modutils.modpublisher'
 def sharedTools = rootProject.file('gradletools.gradle')
 if (rootProject != project && sharedTools.isFile()) {
     apply from: sharedTools
+} else if (file('../gradletools.gradle').isFile()) {
+    apply from: '../gradletools.gradle'
 } else {
     apply from: 'https://raw.githubusercontent.com/McJtyMods/MultiWorkspace/26.1.2_neo/gradletools.gradle'
 }
