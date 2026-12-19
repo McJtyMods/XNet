@@ -22,6 +22,7 @@ apply plugin: 'com.hypherionmc.modutils.modpublisher'
 def localGradleTools = [
         project.findProperty('gradletools_path') ? file(project.property('gradletools_path')) : null,
         rootProject.file('gradletools.gradle'),
+        file('../gradletools.gradle'),
         file('../Multi_fabric/gradletools.gradle'),
         file('gradletools.gradle')
 ].find { it != null && it.isFile() }
