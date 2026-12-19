@@ -12,8 +12,8 @@ plugins {
 }
 
 // Use the local port until RFToolsBase's 26.3 Fabric artifact is published.
-def localBase = file('../RFToolsBase_fabric')
-if (new File(localBase, 'build.gradle').isFile()) {
+def localBase = [file('../RFToolsBase'), file('../RFToolsBase_fabric')].find { new File(it, 'build.gradle').isFile() }
+if (localBase != null) {
     include 'RFToolsBase'
     project(':RFToolsBase').projectDir = localBase
 }
