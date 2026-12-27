@@ -3,6 +3,7 @@ package mcjty.xnet.apiimpl.fluids;
 import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 import mcjty.lib.varia.FluidTools;
 import mcjty.lib.varia.JSonTools;
 import mcjty.rftoolsbase.api.xnet.gui.IEditorGui;
@@ -14,6 +15,7 @@ import mcjty.xnet.apiimpl.EnumStringTranslators;
 import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.setup.Config;
 import mcjty.xnet.utils.CastTools;
+import mcjty.xnet.utils.FilterDataLimits;
 import mcjty.xnet.utils.TagUtils;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -171,7 +173,7 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
     }
 
     public void setSpeed(int speed) {
-        this.speed = speed != 0 ? speed : 2;
+        this.speed = speed > 0 ? speed : 2;
     }
 
 
@@ -206,14 +208,19 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
 
     @Override
     public void readFromJson(JsonObject object) {
+        int pastedSpeed = getIntegerNotNull(object, TAG_SPEED);
+        if (pastedSpeed <= 0) {
+            throw new JsonSyntaxException("Invalid connector speed");
+        }
+        FilterDataLimits limits = new FilterDataLimits();
         super.readFromJsonInternal(object);
         fluidMode = getEnumSafe(object, TAG_FLUID_MODE, EnumStringTranslators::getFluidMode);
         priority = getIntegerSafe(object, TAG_PRIORITY);
         rate = getIntegerSafe(object, TAG_RATE);
         minmax = getIntegerSafe(object, TAG_MINMAX);
-        speed = getIntegerNotNull(object, TAG_SPEED);
+        setSpeed(pastedSpeed);
         if (object.has(TAG_FLT)) {
-            filter = JSonTools.jsonToItemStack(object.get(TAG_FLT).getAsJsonObject());
+            filter = limits.readFilter(object.get(TAG_FLT).getAsJsonObject());
         } else {
             filter = ItemStack.EMPTY;
         }
@@ -227,7 +234,7 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
         priority = TagUtils.getIntOrNull(tag, TAG_PRIORITY);
         rate = TagUtils.getIntOrNull(tag, TAG_RATE);
         minmax = TagUtils.getIntOrNull(tag, TAG_MINMAX);
-        speed = TagUtils.getIntOrValue(tag, TAG_SPEED, 2);
+        setSpeed(TagUtils.getIntOrValue(tag, TAG_SPEED, 2));
         if (tag.contains(TAG_FLT)) {
             CompoundTag itemTag = tag.getCompound(TAG_FLT);
             filter = ItemStack.of(itemTag);

@@ -98,7 +98,8 @@ public class FluidChannelSettings extends DefaultChannelSettings implements ICha
         Level world = context.getControllerWorld();
         for (ConnectedEntity<FluidConnectorSettings> extractor : fluidExtractors) {
             FluidConnectorSettings settings = extractor.settings();
-            if (d % settings.getSpeed() != 0) {
+            int speed = settings.getSpeed();
+            if (speed <= 0 || d % speed != 0) {
                 continue;
             }
 

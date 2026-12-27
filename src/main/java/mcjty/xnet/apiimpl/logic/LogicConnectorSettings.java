@@ -16,6 +16,7 @@ import mcjty.xnet.apiimpl.logic.enums.LogicFilter;
 import mcjty.xnet.apiimpl.logic.enums.LogicMode;
 import mcjty.xnet.modules.controller.client.ConnectorEditorPanel;
 import mcjty.xnet.utils.CastTools;
+import mcjty.xnet.utils.FilterDataLimits;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -189,6 +190,7 @@ public class LogicConnectorSettings extends AbstractConnectorSettings {
 
     @Override
     public void readFromJson(JsonObject object) {
+        FilterDataLimits limits = new FilterDataLimits();
         super.readFromJsonInternal(object);
         logicMode = getEnumSafe(object, TAG_LOGIC_MODE, EnumStringTranslators::getLogicMode);
         JsonArray sensorArray = object.get(TAG_SENSORS).getAsJsonArray();
@@ -201,7 +203,7 @@ public class LogicConnectorSettings extends AbstractConnectorSettings {
             sensor.setOutputColor(getEnumSafe(o, TAG_OUTPUT_COLOR, BaseStringTranslators::getColor));
             sensor.setSensorMode(getEnumSafe(o, TAG_SENSOR_MODE, EnumStringTranslators::getSensorMode));
             if (o.has(TAG_FILTER)) {
-                sensor.setFilter(JSonTools.jsonToItemStack(o.get(TAG_FILTER).getAsJsonObject()));
+                sensor.setFilter(limits.readFilter(o.get(TAG_FILTER).getAsJsonObject()));
             } else {
                 sensor.setFilter(ItemStack.EMPTY);
             }

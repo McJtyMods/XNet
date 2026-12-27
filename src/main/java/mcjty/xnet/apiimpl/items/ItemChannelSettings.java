@@ -170,7 +170,8 @@ public class ItemChannelSettings extends DefaultChannelSettings implements IChan
         for (int i = 0; i < itemExtractors.size(); i++) {
             ConnectedEntity<ItemConnectorSettings> extractor = itemExtractors.get(i);
             ItemConnectorSettings settings = extractor.settings();
-            if (d % settings.getSpeed() != 0) {
+            int speed = settings.getSpeed();
+            if (speed <= 0 || d % speed != 0) {
                 continue;
             }
 
