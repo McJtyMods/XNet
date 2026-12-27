@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.Blocks;
 public final class TestRegistration {
     private record Test(String name, Consumer<GameTestHelper> function) {}
     private static final List<Test> TESTS = List.of(
+            new Test("connector_settings", PortGameTests::connectorSettings),
             new Test("partial_item_transfer", PortGameTests::partialItemTransfer),
             new Test("refused_item_extraction", PortGameTests::refusedItemExtraction),
             new Test("round_robin_rejected_destinations", PortGameTests::roundRobinRejectedDestinations),

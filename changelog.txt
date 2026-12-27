@@ -1,3 +1,6 @@
+26.3-10.0.5:
+- Fixed crashes and world saving problems caused by invalid connector settings.
+
 26.3-10.0.4:
 - Fixed whole-channel copy and paste (#625, thanks to tsunko and DoctorFTB)
 - Added /xnet testsetup for operators to create a powered wireless item and energy test network.

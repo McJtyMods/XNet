@@ -1,15 +1,18 @@
 package mcjty.xnet.port;
 
+import com.google.gson.JsonSyntaxException;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import mcjty.lib.varia.JSonTools;
 import mcjty.rftoolsbase.api.xnet.channels.IControllerContext;
 import mcjty.rftoolsbase.api.xnet.channels.IConnectorSettings;
 import mcjty.rftoolsbase.api.xnet.helper.AbstractConnectorSettings;
@@ -38,15 +41,19 @@ import mcjty.xnet.modules.controller.ControllerModule;
 import mcjty.xnet.modules.controller.blocks.TileEntityController;
 import mcjty.xnet.modules.various.VariousModule;
 import mcjty.xnet.multiblock.XNetBlobData;
+import mcjty.xnet.utils.FilterDataLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -80,6 +87,53 @@ import static mcjty.xnet.apiimpl.Constants.TAG_STACK;
 /** Exercise production channel code with real NeoForge handlers and loaded block capabilities. */
 public final class PortGameTests {
     static final Map<BlockEntity, ResourceHandler<FluidResource>> tanks = new IdentityHashMap<>();
+
+    public static void connectorSettings(GameTestHelper test) {
+        var items = new ItemConnectorSettings(AbstractConnectorSettings.DEFAULT_SETTINGS, Direction.NORTH);
+        var fluids = new FluidConnectorSettings(Direction.NORTH);
+        for (IConnectorSettings settings : List.of(items, fluids)) {
+            var json = settings.writeToJson();
+            settings.readFromJson(json);
+            json.addProperty(TAG_SPEED, 0);
+            expectInvalidSettings(() -> settings.readFromJson(json));
+        }
+
+        var ops = test.getLevel().registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        var itemCodec = ItemConnectorSettings.CODEC.codec();
+        var fluidCodec = FluidConnectorSettings.CODEC.codec();
+        var oldItems = (CompoundTag) itemCodec.encodeStart(ops, items).getOrThrow();
+        var oldFluids = (CompoundTag) fluidCodec.encodeStart(ops, fluids).getOrThrow();
+        oldItems.putInt(TAG_SPEED, 0);
+        oldFluids.putInt(TAG_SPEED, 0);
+        test.assertTrue(itemCodec.parse(ops, oldItems).getOrThrow().getSpeed() > 0, "Invalid saved item speed");
+        test.assertTrue(fluidCodec.parse(ops, oldFluids).getOrThrow().getSpeed() > 0, "Invalid saved fluid speed");
+
+        ItemStack filter = new ItemStack(Items.STONE);
+        var json = items.writeToJson();
+        json.add(TAG_FLT + 0, JSonTools.itemStackToJson(filter));
+        items.readFromJson(json);
+        test.assertTrue(FilterDataLimits.acceptsUpdate(test.getLevel(), List.of(filter)), "Rejected ordinary filter");
+        CompoundTag tag = new CompoundTag();
+        for (int i = 0; i < 33; i++) {
+            CompoundTag parent = new CompoundTag();
+            parent.put("child", tag);
+            tag = parent;
+        }
+        filter.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        json.add(TAG_FLT + 0, JSonTools.itemStackToJson(filter));
+        expectInvalidSettings(() -> items.readFromJson(json));
+        test.assertTrue(!FilterDataLimits.acceptsUpdate(test.getLevel(), List.of(filter)), "Accepted deep filter");
+        test.succeed();
+    }
+
+    private static void expectInvalidSettings(Runnable paste) {
+        try {
+            paste.run();
+        } catch (JsonSyntaxException expected) {
+            return;
+        }
+        throw new AssertionError("Invalid connector settings were accepted");
+    }
 
     public static void partialItemTransfer(GameTestHelper test) {
         itemTransfer(test, false);
