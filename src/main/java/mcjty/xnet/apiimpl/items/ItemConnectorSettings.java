@@ -3,6 +3,7 @@ package mcjty.xnet.apiimpl.items;
 import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -21,6 +22,7 @@ import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.apiimpl.items.enums.ExtractMode;
 import mcjty.xnet.apiimpl.items.enums.StackMode;
 import mcjty.xnet.utils.CastTools;
+import mcjty.xnet.utils.FilterDataLimits;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -108,7 +110,7 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
         this.itemMode = itemMode;
         this.extractMode = extractMode;
         this.stackMode = stackMode;
-        this.speed = speed;
+        setSpeed(speed);
         this.filterIndex = filterIndex;
         this.tagsMode = tagsMode;
         this.metaMode = metaMode;
@@ -311,7 +313,7 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
     }
 
     public void setSpeed(int speed) {
-        this.speed = speed != 0 ? speed : 4;
+        this.speed = speed > 0 ? speed : 4;
     }
 
     @Override
@@ -368,6 +370,11 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
 
     @Override
     public void readFromJson(JsonObject object) {
+        int pastedSpeed = getIntegerNotNull(object, TAG_SPEED);
+        if (pastedSpeed <= 0) {
+            throw new JsonSyntaxException("Invalid connector speed");
+        }
+        FilterDataLimits limits = new FilterDataLimits();
         super.readFromJsonInternal(object);
         itemMode = getEnumSafe(object, TAG_ITEM_MODE, EnumStringTranslators::getItemMode);
         extractMode = getEnumSafe(object, TAG_EXTRACT_MODE, EnumStringTranslators::getExtractMode);
@@ -379,7 +386,7 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
         priority = getIntegerSafe(object, TAG_PRIORITY);
         extractAmount = getIntegerSafe(object, TAG_EXTRACT_AMOUNT);
         count = getIntegerSafe(object, TAG_COUNT);
-        speed = getIntegerNotNull(object, TAG_SPEED);
+        setSpeed(pastedSpeed);
         if (object.has(TAG_FILTER_INDEX)) {
             filterIndex = getIntegerNotNull(object, TAG_FILTER_INDEX);
         } else {
@@ -387,7 +394,7 @@ public class ItemConnectorSettings extends AbstractConnectorSettings {
         }
         for (int i = 0 ; i < FILTER_SIZE ; i++) {
             if (object.has(TAG_FLT + i)) {
-                filters.set(i, JSonTools.jsonToItemStack(object.get(TAG_FLT + i).getAsJsonObject()));
+                filters.set(i, limits.readFilter(object.get(TAG_FLT + i).getAsJsonObject()));
             } else {
                 filters.set(i, ItemStack.EMPTY);
             }

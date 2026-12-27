@@ -1,3 +1,6 @@
+26.2-9.0.5:
+- Fixed crashes and world saving problems caused by invalid connector settings.
+
 26.2-9.0.4:
 - Fixed partial fluid transfers adding fluid without draining the source
 - Fixed whole-channel copy and paste (#625, thanks to tsunko and DoctorFTB)
