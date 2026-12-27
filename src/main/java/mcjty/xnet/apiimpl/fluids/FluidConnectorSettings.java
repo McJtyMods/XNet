@@ -3,6 +3,7 @@ package mcjty.xnet.apiimpl.fluids;
 import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -19,6 +20,7 @@ import mcjty.xnet.apiimpl.EnumStringTranslators;
 import mcjty.xnet.apiimpl.enums.InsExtMode;
 import mcjty.xnet.setup.Config;
 import mcjty.xnet.utils.CastTools;
+import mcjty.xnet.utils.FilterDataLimits;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -103,7 +105,7 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
         this.priority = priority.orElse(null);
         this.rate = rate.orElse(null);
         this.minmax = minmax.orElse(null);
-        this.speed = speed;
+        setSpeed(speed);
         this.filter = filter;
     }
 
@@ -217,7 +219,7 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
     }
 
     public void setSpeed(int speed) {
-        this.speed = speed != 0 ? speed : 2;
+        this.speed = speed > 0 ? speed : 2;
     }
 
 
@@ -252,14 +254,19 @@ public class FluidConnectorSettings extends AbstractConnectorSettings {
 
     @Override
     public void readFromJson(JsonObject object) {
+        int pastedSpeed = getIntegerNotNull(object, TAG_SPEED);
+        if (pastedSpeed <= 0) {
+            throw new JsonSyntaxException("Invalid connector speed");
+        }
+        FilterDataLimits limits = new FilterDataLimits();
         super.readFromJsonInternal(object);
         fluidMode = getEnumSafe(object, TAG_FLUID_MODE, EnumStringTranslators::getFluidMode);
         priority = getIntegerSafe(object, TAG_PRIORITY);
         rate = getIntegerSafe(object, TAG_RATE);
         minmax = getIntegerSafe(object, TAG_MINMAX);
-        speed = getIntegerNotNull(object, TAG_SPEED);
+        setSpeed(pastedSpeed);
         if (object.has(TAG_FLT)) {
-            filter = JSonTools.jsonToItemStack(object.get(TAG_FLT).getAsJsonObject());
+            filter = limits.readFilter(object.get(TAG_FLT).getAsJsonObject());
         } else {
             filter = ItemStack.EMPTY;
         }

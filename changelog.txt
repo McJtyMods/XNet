@@ -1,3 +1,6 @@
+1.21-7.0.11:
+- Fixed crashes and world saving problems caused by invalid connector settings.
+
 1.21-7.0.10:
 - Fixed partial fluid transfers adding fluid without draining the source
 - Fixed whole-channel copy and paste (#625, thanks to tsunko and DoctorFTB)

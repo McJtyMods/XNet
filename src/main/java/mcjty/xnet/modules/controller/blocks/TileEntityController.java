@@ -52,6 +52,7 @@ import mcjty.xnet.modules.controller.network.PacketJsonToClipboard;
 import mcjty.xnet.multiblock.*;
 import mcjty.xnet.setup.Config;
 import mcjty.xnet.setup.XNetMessages;
+import mcjty.xnet.utils.FilterDataLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -608,6 +609,9 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                         && !ConnectorBlock.isAdvancedConnector(level, pos.pos().relative(pos.side()))) {
                     map.remove(TAG_FACING);
                 }
+                if (!FilterDataLimits.acceptsUpdate(level, map.values())) {
+                    return;
+                }
                 settings.update(map);
                 markAsDirty();
                 return;
@@ -635,7 +639,12 @@ public final class TileEntityController extends TickingTileEntity implements ICo
         }
     }
 
-    private ConnectorInfo createConnector(int channel, SidedPos pos) {
+    private void createConnector(int channel, SidedPos pos) {
+        addConnector(getChannels().get(channel), pos, null);
+        markAsDirty();
+    }
+
+    private void addConnector(ChannelInfo channel, SidedPos pos, @Nullable JsonObject settings) {
         WorldBlob worldBlob = XNetBlobData.get(level).getWorldBlob(level);
         BlockPos consumerPos = pos.pos().relative(pos.side());
         ConsumerId consumerId = worldBlob.getConsumerAt(consumerPos);
@@ -644,10 +653,12 @@ public final class TileEntityController extends TickingTileEntity implements ICo
         }
         SidedConsumer id = new SidedConsumer(consumerId, pos.side().getOpposite());
         boolean advanced = level.getBlockState(consumerPos).getBlock() == CableModule.ADVANCED_CONNECTOR.get();
-        ControllerData data = getData(ControllerModule.CONTROLLER_DATA);
-        ConnectorInfo info = data.channels().get(channel).createConnector(id, advanced);
-        markAsDirty();
-        return info;
+        ConnectorInfo info = new ConnectorInfo(channel.getType(), id, advanced);
+        if (settings != null) {
+            info.getConnectorSettings().readFromJson(settings);
+        }
+        // Keep the previous connector until every setting and filter has been validated.
+        channel.getConnectors().put(id, info);
     }
 
     private IConnectorSettings findConnectorSettings(ChannelInfo channel, SidedPos p) {
@@ -873,10 +884,10 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 connectorObject.remove(JSON_FACING_OVERRIDE);
             }
 
-            ConnectorInfo info = createConnector(channel, sidedPos);
-            info.getConnectorSettings().readFromJson(connectorObject);
-        } catch (JsonSyntaxException e) {
+            addConnector(data.channels().get(channel), sidedPos, connectorObject);
+        } catch (RuntimeException e) {
             XNetMessages.sendToPlayer(PacketControllerError.create("Error pasting clipboard data!"), player);
+            return;
         }
 
         markAsDirty();
@@ -912,8 +923,6 @@ public final class TileEntityController extends TickingTileEntity implements ICo
             chan.setChannelName(root.get(JSON_NAME).getAsString());
             chan.getChannelSettings().readFromJson(root.get(TAG_CHANNEL).getAsJsonObject());
             chan.setEnabled(false);
-            data = data.setChannel(channel, chan);
-            setData(ControllerModule.CONTROLLER_DATA, data);
 
             // We try to paste the best matches first. If there are any connectors in the clip that can't
             // be pasted we'll give a warning to the user
@@ -990,8 +999,7 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                     connectorSettings.remove(JSON_FACING_OVERRIDE);
                 }
 
-                ConnectorInfo connectorInfo = createConnector(channel, target);
-                connectorInfo.getConnectorSettings().readFromJson(connectorSettings);
+                addConnector(chan, target, connectorSettings);
 
                 // Remove the connected block info we just used from all remaining connection proposals
                 for (PossibleConnection connection : connections) {
@@ -1002,11 +1010,14 @@ public final class TileEntityController extends TickingTileEntity implements ICo
                 }
             }
 
+            data = data.setChannel(channel, chan);
+            setData(ControllerModule.CONTROLLER_DATA, data);
             if (notEnoughConnectors) {
                 XNetMessages.sendToPlayer(PacketControllerError.create("Not everything could be pasted!"), player);
             }
-        } catch (JsonSyntaxException e) {
+        } catch (RuntimeException e) {
             XNetMessages.sendToPlayer(PacketControllerError.create("Error pasting clipboard data!"), player);
+            return;
         }
 
         markAsDirty();
